@@ -974,6 +974,40 @@ static void test_misc(struct ops *o)
         ocl_release(o->ocl, &dimg);
         ocl_release(o->ocl, &dout);
     }
+
+    /* embed_rows: the token-embedding gather, rows picked at random
+     * from a 49408-row table. */
+    {
+        int V = 49408, C = 768, rows = 77;
+        float *table = G_malloc((size_t)V * C * sizeof(float));
+        int *ids = G_malloc((size_t)rows * sizeof(int));
+        float *got = G_malloc((size_t)rows * C * sizeof(float));
+        cl_mem dtable, dids, dout;
+        size_t i;
+        int r, c, bad = 0;
+
+        for (i = 0; i < (size_t)V * C; i++)
+            table[i] = rndf();
+        for (r = 0; r < rows; r++)
+            ids[r] = (int)(rnd01() * V) % V;
+        dtable =
+            ocl_upload(o->ocl, table, (size_t)V * C * sizeof(float), "emTable");
+        dids = ocl_upload(o->ocl, ids, (size_t)rows * sizeof(cl_int), "emIds");
+        dout = ocl_alloc(o->ocl, (size_t)rows * C * sizeof(float), "emOut");
+        ops_embed_rows(o, dtable, dids, dout, rows, C);
+        ocl_read(o->ocl, dout, 0, got, (size_t)rows * C * sizeof(float));
+        for (r = 0; r < rows; r++)
+            for (c = 0; c < C; c++)
+                if (got[(size_t)r * C + c] != table[(size_t)ids[r] * C + c])
+                    bad++;
+        CHECK_MSG(bad == 0, "embed_rows: %d wrong", bad);
+        G_free(table);
+        G_free(ids);
+        G_free(got);
+        ocl_release(o->ocl, &dtable);
+        ocl_release(o->ocl, &dids);
+        ocl_release(o->ocl, &dout);
+    }
 }
 
 /* ---------------- main ---------------- */

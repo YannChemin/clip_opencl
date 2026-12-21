@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: Unlicense
  * npy.h — minimal .npy reader for the test suite: little-endian,
- * C-order, float32 ("<f4") or uint8 ("|u1") arrays up to 8 dimensions.
- * Enough for the P0 golden dumps (tests/ref/golden) and the synthetic
- * P3 references (tests/ref/synth); v1.0 (16-bit) and v2.0/v3.0 (32/64-
- * bit) headers are accepted.
+ * C-order, float32 ("<f4"), int64 ("<i8") or uint8 ("|u1") arrays up to
+ * 8 dimensions. Enough for the P0 golden dumps (tests/ref/golden) and
+ * the synthetic P3/P5 references (tests/ref/synth); v1.0 (16-bit) and
+ * v2.0/v3.0 (32/64-bit) headers are accepted.
  */
 #ifndef CLIPCL_TEST_NPY_H
 #define CLIPCL_TEST_NPY_H
@@ -18,7 +18,8 @@ struct npy_array {
     size_t nelem;
     int ndim;
     int shape[8];
-    int is_f32; /* 1: float32, 0: uint8 */
+    int is_f32; /* 1: float32, 0: uint8 or int64 */
+    int is_i8;  /* 1: int64 */
 };
 
 static inline void npy_free(struct npy_array *a)
@@ -90,6 +91,7 @@ static inline int npy_load(const char *path, struct npy_array *a, char *msg,
     }
     hdr[hdrlen] = '\0';
 
+    a->is_i8 = 0;
     if (strstr(hdr, "'|u1'")) {
         a->is_f32 = 0;
         esz = 1;
@@ -98,8 +100,14 @@ static inline int npy_load(const char *path, struct npy_array *a, char *msg,
         a->is_f32 = 1;
         esz = 4;
     }
+    else if (strstr(hdr, "'<i8'")) {
+        a->is_f32 = 0;
+        a->is_i8 = 1;
+        esz = 8;
+    }
     else {
-        snprintf(msg, msgsz, "%s: unsupported dtype (need |u1 or <f4)", path);
+        snprintf(msg, msgsz, "%s: unsupported dtype (need |u1, <f4 or <i8)",
+                 path);
         free(hdr);
         fclose(f);
         return -1;

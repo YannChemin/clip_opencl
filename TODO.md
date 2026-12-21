@@ -36,7 +36,38 @@ in-place residual GEMMs and flash attention, post-layernorm, projection;
 half via `ocl_upload_weight` with precision=fp16; `test_vision` checks
 blocks 0/11/23 (relative L2 ≤ 2.6e-05, tol 1e-4) and embeddings (cosine
 1.000000, tol 0.9999/0.999 fp16) on all four photos, ~0.85 s/forward on
-Iris Xe — `ctest` 8/8). Next: **P5 text tower**.
+Iris Xe — `ctest` 8/8). **P5 done** (`src/tokenizer.c`: the BPE tokenizer
+— vocab.json + merges.txt, byte-level, CLIP pre-tokenizing pattern,
+lower/strip, truncation at CONTEXT−2, ASCII-exact with the fidelity
+region of non-ASCII documented; `src/text.c`: the text tower —
+`embed_rows` gather + position add, 12 pre-norm causal blocks (12 heads
+of 64, MLP 3072), final layer norm, pooling at the end-token row via
+the GEMM offset, projection; every Linear has a bias, unlike vision;
+`test_text` checks the tokenizer exact (5 prompts + 5 synthetic cases:
+truncation, contractions, digits, non-ASCII), blocks 0/5/11 (relative
+L2 ≤ 1.5e-06, tol 1e-4) and embeddings (cosine 1.000000), ~0.12
+s/forward — `ctest` 9/9). **P6 done** (`src/geoclip.h/.c`: the GeoCLIP
+heads — image MLP 768→768 ReLU→512 on the CLIP embedding; location
+encoder: host-side Equal Earth projection (double math), three capsules
+σ=1/16/256, each the `rff` kernel (cat cos,sin of 2πVbᵀ, the stored b
+[256,2] kept float, not a GEMM operand) → Linear 512→1024→1024→1024
+ReLU → head 1024→512, the three summed through residual GEMMs;
+gallery: encode + L2-normalise 100 000 points on the device with a
+disk cache keyed by sha256(location-encoder weights + CSV);
+geolocate: L2-normalise the image feature, GEMM with
+alpha=exp(logit_scale), softmax, top-k; fp16 stores only the GEMM-B
+weights as half, biases and the RFF b stay float; `test_geoclip`:
+locenc(1000) raw relative L2 1.8e-4 (tolerance 5e-4, see §6: the
+reference's torch-float32 Equal Earth differs from this port's double
+projection by ~3 ULP, amplified by the σ=256 capsule's |b| ≤ 1022; a
+float32 host projection measures no better, so the difference is the
+reference's own EE, not the kernel chain — P2 checks rff and GEMM to
+1e-5), normalised cosine 1.000000; image head on the four golden
+embeddings relative L2 ≤ 1e-4; gallery cache write/read-back identical;
+full 100 000-point gallery with top-5 indices identical in order and
+max |dp| 6.5e-5 (tolerance 1e-3); fp16 image-head cosine 1.000000;
+mutation (capsule sum → overwrite) caught at every level; the whole
+test ~3 s — `ctest` 10/10). Next: **P7 StreetCLIP**.
 
 ## 0. Scope
 
@@ -192,6 +223,17 @@ Each kernel max abs error <= 1e-5 x max; each block relative L2 <= 1e-4;
 embeddings cosine >= 0.9999 (fp16 >= 0.999); GeoCLIP top-5 identical in
 order on the P0 images, probabilities within 1e-3; rank order identical
 for StreetCLIP labels.
+
+Exception: the GeoCLIP location encoder's raw features are checked at
+5e-4 relative L2. The reference computes the Equal Earth projection in
+torch float32 (vectorised sin/cos/asin, ~1 ULP off glibc per op); this
+port projects in double and rounds once. The ~3 ULP coordinate
+difference is amplified by the sigma=256 capsule (|b| up to 1022) into
+~1.8e-4 of feature difference; a float32 host projection measures no
+better, so the gap is the reference's own EE precision, not the kernel
+chain (rff and GEMM are checked to 1e-5 in test_kernels). Normalised
+cosine (1.000000) and the top-5 geolocation remain the acceptance
+criteria.
 
 ## 7. Open questions & risks
 

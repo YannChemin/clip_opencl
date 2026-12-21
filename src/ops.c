@@ -125,18 +125,19 @@ void ops_init(struct ops *o, struct ocl_backend *ocl)
     o->transpose2d = ocl_kernel(ocl, "transpose2d");
     o->act_map = ocl_kernel(ocl, "act_map");
     o->axpby = ocl_kernel(ocl, "axpby");
+    o->embed_rows = ocl_kernel(ocl, "embed_rows");
     o->rff = ocl_kernel(ocl, "rff");
     o->topk = ocl_kernel(ocl, "topk");
 }
 
 void ops_free(struct ops *o)
 {
-    cl_kernel *ks[] = {&o->gemm,         &o->gemm_big,     &o->gemm_cpu_t,
-                       &o->gemm_cpu_n,   &o->gemm_h,       &o->gemm_big_h,
-                       &o->gemm_cpu_t_h, &o->gemm_cpu_n_h, &o->layernorm,
-                       &o->l2norm_rows,  &o->softmax_rows, &o->attention,
-                       &o->unfold,       &o->transpose2d,  &o->act_map,
-                       &o->axpby,        &o->rff,          &o->topk};
+    cl_kernel *ks[] = {
+        &o->gemm,       &o->gemm_big,    &o->gemm_cpu_t,   &o->gemm_cpu_n,
+        &o->gemm_h,     &o->gemm_big_h,  &o->gemm_cpu_t_h, &o->gemm_cpu_n_h,
+        &o->layernorm,  &o->l2norm_rows, &o->softmax_rows, &o->attention,
+        &o->unfold,     &o->transpose2d, &o->act_map,      &o->axpby,
+        &o->embed_rows, &o->rff,         &o->topk};
     size_t i;
 
     if (!o->ocl)
@@ -450,6 +451,22 @@ void ops_axpby(struct ops *o, cl_mem out, cl_mem a, float alpha, cl_mem b,
     SETARG(k, 5, cn);
     SETARG(k, 6, cbm);
     run1d(o, k, cn, "axpby", (b ? 12.0 : 8.0) * cn, cn);
+}
+
+void ops_embed_rows(struct ops *o, cl_mem table, cl_mem ids, cl_mem out,
+                    int rows, int C)
+{
+    cl_kernel k = o->embed_rows;
+    cl_int crows = rows, cC = C;
+    size_t gs[2] = {(size_t)rows, (size_t)C};
+
+    SETARG(k, 0, table);
+    SETARG(k, 1, ids);
+    SETARG(k, 2, out);
+    SETARG(k, 3, crows);
+    SETARG(k, 4, cC);
+    /* One table read and one write per element. */
+    ops_run(o->ocl, k, 2, gs, NULL, "embed_rows", 8.0 * rows * C, 0.0);
 }
 
 void ops_rff(struct ops *o, cl_mem V, cl_mem B, cl_mem Out, int n, int E)

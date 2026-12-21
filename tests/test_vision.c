@@ -36,38 +36,6 @@ static const char *images[] = {"kauai", "thinkgeo_7406", "thinkgeo_40115",
 static const int cap_blocks[] = {0, 11, 23};
 #define NCAP ((int)(sizeof(cap_blocks) / sizeof(cap_blocks[0])))
 
-/* relative L2 of got against ref, over n floats */
-static double rel_l2(const float *got, const float *ref, size_t n)
-{
-    double num = 0.0, den = 0.0;
-    size_t i;
-
-    for (i = 0; i < n; i++) {
-        double d = (double)got[i] - (double)ref[i];
-
-        num += d * d;
-        den += (double)ref[i] * (double)ref[i];
-    }
-    if (den == 0.0)
-        return num > 0.0 ? INFINITY : 0.0;
-    return sqrt(num / den);
-}
-
-static double cosine(const float *a, const float *b, size_t n)
-{
-    double dot = 0.0, na = 0.0, nb = 0.0;
-    size_t i;
-
-    for (i = 0; i < n; i++) {
-        dot += (double)a[i] * (double)b[i];
-        na += (double)a[i] * (double)a[i];
-        nb += (double)b[i] * (double)b[i];
-    }
-    if (na == 0.0 || nb == 0.0)
-        return 0.0;
-    return dot / (sqrt(na) * sqrt(nb));
-}
-
 /* One photo: the tower on the golden preprocessed input, blocks and
  * embedding against the goldens. block_tol <= 0 skips the block
  * comparison (the fp16 path only spec's the embedding). */
@@ -145,7 +113,8 @@ static int check_image(struct clipcl_vision *v, const char *name,
             if (!ok || !got[i])
                 continue;
             if (block_tol > 0.0) {
-                double r = rel_l2(got[i], cap_ref[i].data, cap_ref[i].nelem);
+                double r = clipcl_test_rel_l2(got[i], cap_ref[i].data,
+                                              cap_ref[i].nelem);
 
                 if (r > worst)
                     worst = r;
@@ -157,7 +126,8 @@ static int check_image(struct clipcl_vision *v, const char *name,
             free(got[i]);
         }
         if (ok) {
-            double c = cosine(embed, emb_ref.data, CLIPCL_VISION_PROJ);
+            double c =
+                clipcl_test_cosine(embed, emb_ref.data, CLIPCL_VISION_PROJ);
 
             worst_cos = c;
             CHECK_MSG(c >= cos_tol, "%s embedding: cosine %.6f < %.4f", name, c,

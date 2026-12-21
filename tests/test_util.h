@@ -11,38 +11,38 @@
 
 static int clipcl_test_fails;
 
-#define CHECK(cond)                                                       \
-    do {                                                                  \
-        if (!(cond)) {                                                    \
-            fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
-            clipcl_test_fails++;                                          \
-        }                                                                 \
+#define CHECK(cond)                                                            \
+    do {                                                                       \
+        if (!(cond)) {                                                         \
+            fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);    \
+            clipcl_test_fails++;                                               \
+        }                                                                      \
     } while (0)
 
-#define CHECK_MSG(cond, ...)                                              \
-    do {                                                                  \
-        if (!(cond)) {                                                    \
-            fprintf(stderr, "FAIL %s:%d: %s: ", __FILE__, __LINE__, #cond); \
-            fprintf(stderr, __VA_ARGS__);                                 \
-            fputc('\n', stderr);                                          \
-            clipcl_test_fails++;                                          \
-        }                                                                 \
+#define CHECK_MSG(cond, ...)                                                   \
+    do {                                                                       \
+        if (!(cond)) {                                                         \
+            fprintf(stderr, "FAIL %s:%d: %s: ", __FILE__, __LINE__, #cond);    \
+            fprintf(stderr, __VA_ARGS__);                                      \
+            fputc('\n', stderr);                                               \
+            clipcl_test_fails++;                                               \
+        }                                                                      \
     } while (0)
 
-#define CHECK_CLOSE(a, b, tol)                                            \
-    do {                                                                  \
-        double _a = (a), _b = (b), _t = (tol);                            \
-        if (!(fabs(_a - _b) <= _t)) {                                     \
-            fprintf(stderr, "FAIL %s:%d: |%s - %s| = |%.9g - %.9g| > %g\n", \
-                    __FILE__, __LINE__, #a, #b, _a, _b, _t);              \
-            clipcl_test_fails++;                                          \
-        }                                                                 \
+#define CHECK_CLOSE(a, b, tol)                                                 \
+    do {                                                                       \
+        double _a = (a), _b = (b), _t = (tol);                                 \
+        if (!(fabs(_a - _b) <= _t)) {                                          \
+            fprintf(stderr, "FAIL %s:%d: |%s - %s| = |%.9g - %.9g| > %g\n",    \
+                    __FILE__, __LINE__, #a, #b, _a, _b, _t);                   \
+            clipcl_test_fails++;                                               \
+        }                                                                      \
     } while (0)
 
-#define TEST_SKIP(msg)                                                    \
-    do {                                                                  \
-        fprintf(stderr, "SKIP: %s\n", msg);                               \
-        exit(77);                                                         \
+#define TEST_SKIP(msg)                                                         \
+    do {                                                                       \
+        fprintf(stderr, "SKIP: %s\n", msg);                                    \
+        exit(77);                                                              \
     } while (0)
 
 static inline int clipcl_test_done(const char *name)
@@ -65,6 +65,41 @@ static inline const char *clipcl_test_models(char *buf, size_t sz)
     else
         snprintf(buf, sz, "%s/models", getenv("HOME") ? getenv("HOME") : ".");
     return buf;
+}
+
+/* relative L2 of got against ref, over n floats */
+static inline double clipcl_test_rel_l2(const float *got, const float *ref,
+                                        size_t n)
+{
+    double num = 0.0, den = 0.0;
+    size_t i;
+
+    for (i = 0; i < n; i++) {
+        double d = (double)got[i] - (double)ref[i];
+
+        num += d * d;
+        den += (double)ref[i] * (double)ref[i];
+    }
+    if (den == 0.0)
+        return num > 0.0 ? INFINITY : 0.0;
+    return sqrt(num / den);
+}
+
+/* cosine of a against b, over n floats */
+static inline double clipcl_test_cosine(const float *a, const float *b,
+                                        size_t n)
+{
+    double dot = 0.0, na = 0.0, nb = 0.0;
+    size_t i;
+
+    for (i = 0; i < n; i++) {
+        dot += (double)a[i] * (double)b[i];
+        na += (double)a[i] * (double)a[i];
+        nb += (double)b[i] * (double)b[i];
+    }
+    if (na == 0.0 || nb == 0.0)
+        return 0.0;
+    return dot / (sqrt(na) * sqrt(nb));
 }
 
 static inline int clipcl_test_fexists(const char *path)

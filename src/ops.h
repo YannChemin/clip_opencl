@@ -34,7 +34,7 @@ struct ops {
     cl_kernel gemm, gemm_big, gemm_cpu_t, gemm_cpu_n;
     cl_kernel gemm_h, gemm_big_h, gemm_cpu_t_h, gemm_cpu_n_h;
     cl_kernel layernorm, l2norm_rows, softmax_rows, attention;
-    cl_kernel unfold, transpose2d, act_map, axpby, rff, topk;
+    cl_kernel unfold, transpose2d, act_map, axpby, embed_rows, rff, topk;
     cl_mem scratch; /* im2col buffer of ops_patch_embed. */
     size_t scratch_bytes;
 };
@@ -93,6 +93,10 @@ void ops_transpose2d(struct ops *o, cl_mem in, cl_mem out, int R, int C,
 void ops_act(struct ops *o, cl_mem X, cl_mem Y, long n, int act, float slope);
 void ops_axpby(struct ops *o, cl_mem out, cl_mem a, float alpha, cl_mem b,
                float beta, long n, int bmod);
+/* Row gather: out (rows, C) with out[r] = the ids[r]-th row of table
+ * (the token-embedding lookup; ids is an int32 buffer of rows). */
+void ops_embed_rows(struct ops *o, cl_mem table, cl_mem ids, cl_mem out,
+                    int rows, int C);
 
 /* GeoCLIP's gaussian_encoding: V (n, 2) points, B (E, 2) stored
  * frequencies, Out (n, 2E) = cat(cos, sin)(2 pi V B^T). */

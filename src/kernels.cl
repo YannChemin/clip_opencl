@@ -749,6 +749,19 @@ __kernel void axpby(__global float *out, __global const float *a,
     out[i] = alpha * a[i] + (b ? beta * b[i % bmod] : 0.0f);
 }
 
+/* Row gather of an embedding table: out[r, c] = table[ids[r], c] for
+ * r < rows, one work-item per (row, column). The text tower looks up
+ * its token embeddings this way; ids is an int32 buffer. */
+__kernel void embed_rows(__global const float *table,
+                         __global const int *ids, __global float *out,
+                         const int rows, const int C)
+{
+    const int r = get_global_id(0), c = get_global_id(1);
+
+    if (r < rows && c < C)
+        out[(size_t)r * C + c] = table[(size_t)ids[r] * C + c];
+}
+
 /* Random Fourier features of GeoCLIP's location encoder, as
  * rff.functional.gaussian_encoding: for n points v (row-major, 2
  * columns) and the stored frequency matrix b (E rows, 2 columns),

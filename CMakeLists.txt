@@ -25,9 +25,10 @@ add_custom_command(
   COMMENT "Embedding OpenCL kernels")
 
 add_library(clipcl SHARED
-  src/api.c src/compat.c src/download.c src/ocl_backend.c src/ops.c
-  src/preprocess.c src/pth_loader.c src/registry.c src/safetensors.c
-  src/sha256.c src/vision.c ${CMAKE_CURRENT_BINARY_DIR}/kernels_cl.h)
+  src/api.c src/compat.c src/download.c src/geoclip.c src/ocl_backend.c
+  src/ops.c src/preprocess.c src/pth_loader.c src/registry.c
+  src/safetensors.c src/sha256.c src/text.c src/tokenizer.c src/vision.c
+  ${CMAKE_CURRENT_BINARY_DIR}/kernels_cl.h)
 target_include_directories(clipcl
   PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
          $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
@@ -123,4 +124,22 @@ clipcl_add_test(test_vision tests/test_vision.c src/vision.c src/compat.c
                 src/ocl_backend.c src/ops.c src/pth_loader.c
                 src/safetensors.c ${CMAKE_CURRENT_BINARY_DIR}/kernels_cl.h)
 target_compile_definitions(test_vision PRIVATE
+  CLIPCL_SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+
+# P5: the BPE tokenizer against the golden and synthetic ids, and the
+# text tower against the golden embeddings and the synthetic block
+# dumps, fp32 and fp16 weights. Skips (exit 77) without the weights.
+clipcl_add_test(test_text tests/test_text.c src/text.c src/tokenizer.c
+                src/compat.c src/ocl_backend.c src/ops.c src/pth_loader.c
+                src/safetensors.c ${CMAKE_CURRENT_BINARY_DIR}/kernels_cl.h)
+target_compile_definitions(test_text PRIVATE
+  CLIPCL_SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+
+# P6: the GeoCLIP heads — location encoder, image MLP, gallery cache
+# round-trip and the 100 000-point gallery + top-5 geolocation. Skips
+# (exit 77) without the weights or the goldens.
+clipcl_add_test(test_geoclip tests/test_geoclip.c src/geoclip.c src/compat.c
+                src/ocl_backend.c src/ops.c src/pth_loader.c src/sha256.c
+                ${CMAKE_CURRENT_BINARY_DIR}/kernels_cl.h)
+target_compile_definitions(test_geoclip PRIVATE
   CLIPCL_SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
