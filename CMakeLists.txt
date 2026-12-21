@@ -14,7 +14,7 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
 find_package(CURL REQUIRED)
-# OpenCL arrives with the kernels in P2; P1 is weights, fetch and build.
+find_package(OpenCL REQUIRED)
 
 add_custom_command(
   OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/kernels_cl.h
@@ -25,8 +25,8 @@ add_custom_command(
   COMMENT "Embedding OpenCL kernels")
 
 add_library(clipcl SHARED
-  src/api.c src/compat.c src/download.c src/pth_loader.c
-  src/registry.c src/safetensors.c src/sha256.c
+  src/api.c src/compat.c src/download.c src/ocl_backend.c src/ops.c
+  src/pth_loader.c src/registry.c src/safetensors.c src/sha256.c
   ${CMAKE_CURRENT_BINARY_DIR}/kernels_cl.h)
 target_include_directories(clipcl
   PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -35,7 +35,7 @@ target_include_directories(clipcl
 target_compile_definitions(clipcl PRIVATE _GNU_SOURCE CLIPCL_BUILDING)
 target_compile_options(clipcl PRIVATE -O3 -Wall -Wextra
                        -Wno-unused-parameter -Wno-sign-compare)
-target_link_libraries(clipcl PRIVATE CURL::libcurl m)
+target_link_libraries(clipcl PRIVATE CURL::libcurl OpenCL::OpenCL m)
 set_target_properties(clipcl PROPERTIES
   VERSION ${PROJECT_VERSION} SOVERSION ${SOVERSION}
   C_VISIBILITY_PRESET hidden)
@@ -80,7 +80,7 @@ function(clipcl_add_test name)
   target_compile_definitions(${name} PRIVATE _GNU_SOURCE)
   target_compile_options(${name} PRIVATE -O2 -Wall -Wextra
                           -Wno-unused-parameter -Wno-sign-compare)
-  target_link_libraries(${name} PRIVATE CURL::libcurl m)
+  target_link_libraries(${name} PRIVATE CURL::libcurl OpenCL::OpenCL m)
   add_test(NAME ${name} COMMAND ${name})
 endfunction()
 
@@ -92,3 +92,9 @@ clipcl_add_test(test_download tests/test_download.c src/sha256.c
                 src/download.c)
 clipcl_add_test(test_registry tests/test_registry.c src/registry.c
                 src/sha256.c)
+# P2: every kernel of kernels.cl against a double-precision host
+# reference, on the auto-selected device, on a forced-CPU profile and
+# with half-precision weights. Skips (exit 77) without a device.
+clipcl_add_test(test_kernels tests/test_kernels.c src/compat.c
+                src/ocl_backend.c src/ops.c
+                ${CMAKE_CURRENT_BINARY_DIR}/kernels_cl.h)
