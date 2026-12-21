@@ -705,10 +705,12 @@ __kernel void unfold(__global const float *in, const int C, const int H,
 }
 
 /* Batched transpose: (B, R, C) to (B, C, R), 16 x 16 tiles through local
- * memory; channel-major (C, HW) to token-major (HW, C) and back. */
+ * memory; channel-major (C, HW) to token-major (HW, C) and back. The
+ * output starts at element out_off of each batch (the vision tower
+ * transposes the patches to row 1, leaving row 0 for the class token). */
 __kernel __attribute__((reqd_work_group_size(16, 16, 1))) void
 transpose2d(__global const float *in, __global float *out, const int R,
-            const int C)
+            const int C, const long out_off)
 {
     __local float t[16][17];
     const int b = get_global_id(2);
@@ -721,7 +723,7 @@ transpose2d(__global const float *in, __global float *out, const int R,
         t[ly][lx] = in[base + (size_t)r * C + c];
     barrier(CLK_LOCAL_MEM_FENCE);
     if (r0 + lx < R && c0 + ly < C)
-        out[base + (size_t)(c0 + ly) * R + r0 + lx] = t[lx][ly];
+        out[out_off + base + (size_t)(c0 + ly) * R + r0 + lx] = t[lx][ly];
 }
 
 /* Element-wise activation, in place or not. */

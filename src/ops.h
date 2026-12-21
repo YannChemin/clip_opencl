@@ -12,11 +12,11 @@
 
 /* Activation codes: keep in sync with kernels.cl. */
 #define CLIPCL_ACT_NONE 0
-#define CLIPCL_ACT_GELU 1      /* Exact (erf) GELU. */
+#define CLIPCL_ACT_GELU 1 /* Exact (erf) GELU. */
 #define CLIPCL_ACT_RELU 2
-#define CLIPCL_ACT_LEAKY 3     /* Negative slope passed as parameter. */
+#define CLIPCL_ACT_LEAKY 3 /* Negative slope passed as parameter. */
 #define CLIPCL_ACT_GELU_TANH 4
-#define CLIPCL_ACT_QGELU 5     /* quick_gelu: x * sigmoid(1.702 x). */
+#define CLIPCL_ACT_QGELU 5 /* quick_gelu: x * sigmoid(1.702 x). */
 
 #define OPS_MAX_HEAD_DIM 128 /* attention kernel limit (AB * AMAXD). */
 
@@ -35,7 +35,7 @@ struct ops {
     cl_kernel gemm_h, gemm_big_h, gemm_cpu_t_h, gemm_cpu_n_h;
     cl_kernel layernorm, l2norm_rows, softmax_rows, attention;
     cl_kernel unfold, transpose2d, act_map, axpby, rff, topk;
-    cl_mem scratch;       /* im2col buffer of ops_patch_embed. */
+    cl_mem scratch; /* im2col buffer of ops_patch_embed. */
     size_t scratch_bytes;
 };
 
@@ -86,8 +86,10 @@ void ops_attention(struct ops *o, struct opnd Q, struct opnd K, struct opnd V,
 void ops_unfold(struct ops *o, cl_mem in, int C, int H, int W, int kh, int kw,
                 int sy, int sx, int py, int px, int Ho, int Wo, int l0, int n,
                 cl_mem out);
+/* (b, R, C) -> (b, C, R); the output of each batch starts at out_off
+ * elements into out (0 for the whole buffer). */
 void ops_transpose2d(struct ops *o, cl_mem in, cl_mem out, int R, int C,
-                     int batches);
+                     int batches, long out_off);
 void ops_act(struct ops *o, cl_mem X, cl_mem Y, long n, int act, float slope);
 void ops_axpby(struct ops *o, cl_mem out, cl_mem a, float alpha, cl_mem b,
                float beta, long n, int bmod);

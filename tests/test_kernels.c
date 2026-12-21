@@ -852,7 +852,7 @@ static void test_misc(struct ops *o)
             in[i] = rndf();
         din = ocl_upload(o->ocl, in, (size_t)R * C * sizeof(float), "trIn");
         dout = ocl_alloc(o->ocl, (size_t)R * C * sizeof(float), "trOut");
-        ops_transpose2d(o, din, dout, R, C, 1);
+        ops_transpose2d(o, din, dout, R, C, 1, 0);
         ocl_read(o->ocl, dout, 0, got, (size_t)R * C * sizeof(float));
         for (r = 0; r < R; r++)
             for (c = 0; c < C; c++)

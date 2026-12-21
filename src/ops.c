@@ -404,10 +404,11 @@ void ops_attention(struct ops *o, struct opnd Q, struct opnd K, struct opnd V,
 }
 
 void ops_transpose2d(struct ops *o, cl_mem in, cl_mem out, int R, int C,
-                     int batches)
+                     int batches, long out_off)
 {
     cl_kernel k = o->transpose2d;
     cl_int cR = R, cC = C;
+    cl_long cout = out_off;
     size_t gs[3] = {round_up((size_t)C, 16), round_up((size_t)R, 16),
                     (size_t)batches};
     size_t ls[3] = {16, 16, 1};
@@ -416,6 +417,7 @@ void ops_transpose2d(struct ops *o, cl_mem in, cl_mem out, int R, int C,
     SETARG(k, 1, out);
     SETARG(k, 2, cR);
     SETARG(k, 3, cC);
+    SETARG(k, 4, cout);
     ops_run(o->ocl, k, 3, gs, ls, "transpose2d", 8.0 * R * C * batches, 0.0);
 }
 

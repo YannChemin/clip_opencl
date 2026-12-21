@@ -26,8 +26,8 @@ add_custom_command(
 
 add_library(clipcl SHARED
   src/api.c src/compat.c src/download.c src/ocl_backend.c src/ops.c
-  src/pth_loader.c src/registry.c src/safetensors.c src/sha256.c
-  ${CMAKE_CURRENT_BINARY_DIR}/kernels_cl.h)
+  src/preprocess.c src/pth_loader.c src/registry.c src/safetensors.c
+  src/sha256.c src/vision.c ${CMAKE_CURRENT_BINARY_DIR}/kernels_cl.h)
 target_include_directories(clipcl
   PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
          $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
@@ -98,3 +98,29 @@ clipcl_add_test(test_registry tests/test_registry.c src/registry.c
 clipcl_add_test(test_kernels tests/test_kernels.c src/compat.c
                 src/ocl_backend.c src/ops.c src/pth_loader.c
                 ${CMAKE_CURRENT_BINARY_DIR}/kernels_cl.h)
+
+# P3: PIL-exact preprocessing against the golden/synthetic dumps. The
+# golden photos are decoded with GDAL — a command/test-side dependency
+# only (TODO §5 keeps the library decoder-free); without GDAL the test
+# is not built, the synthetic references need nothing.
+find_package(PkgConfig QUIET)
+if(PKG_CONFIG_FOUND)
+  pkg_check_modules(GDAL QUIET gdal)
+endif()
+if(GDAL_FOUND)
+  clipcl_add_test(test_preprocess tests/test_preprocess.c src/preprocess.c)
+  target_include_directories(test_preprocess PRIVATE ${GDAL_INCLUDE_DIRS})
+  target_link_libraries(test_preprocess PRIVATE ${GDAL_LIBRARIES})
+  target_compile_definitions(test_preprocess PRIVATE
+    CLIPCL_SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+else()
+  message(STATUS "GDAL not found: test_preprocess disabled")
+endif()
+
+# P4: the vision tower against the golden block dumps and embeddings,
+# fp32 and fp16 weights. Skips (exit 77) without the weights.
+clipcl_add_test(test_vision tests/test_vision.c src/vision.c src/compat.c
+                src/ocl_backend.c src/ops.c src/pth_loader.c
+                src/safetensors.c ${CMAKE_CURRENT_BINARY_DIR}/kernels_cl.h)
+target_compile_definitions(test_vision PRIVATE
+  CLIPCL_SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}")

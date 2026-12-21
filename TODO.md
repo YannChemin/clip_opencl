@@ -19,7 +19,24 @@ program, LayerNorm, softmax, flash attention with a causal flag, unfold,
 transpose, quick-GELU, RFF, top-k, L2-norm; `src/ocl_backend.c` device
 selection + profiles; `src/ops.c` host wrappers + `CLIPCL_PROFILE_KERNELS`;
 `test_kernels` checks every kernel against a double reference on igpu, forced
-cpu and fp16 paths — `ctest` 6/6). Next: **P3 model loading**.
+cpu and fp16 paths — `ctest` 6/6). **P3 done**
+(`src/preprocess.c`: PIL-exact CLIP preprocessing — Pillow 11.1.0's
+separable bicubic path ported bit-for-bit (support scaled by the downscale
+factor, 1/2^22 fixed-point coefficients, uint8 rounding between passes),
+centre crop fused into the passes, CLIP mean/std normalisation, HWC→CHW;
+`tests/npy.h` minimal .npy reader; `test_preprocess` compares bit-exactly
+against the six synthetic references of `tests/ref/synth`
+(`make_synth.py`: upscale, RGBA alpha drop, identity ± crop, odd ratios)
+and the four golden photos decoded with GDAL (test-side only, the library
+stays decoder-free) — `ctest` 7/7). **P4 done**
+(`src/vision.c`: the ViT-L/14 vision tower on the P2 kernels — patch-embed
+conv, class token + position embeddings, 24 pre-norm blocks with the
+in-place residual GEMMs and flash attention, post-layernorm, projection;
+`transpose2d` gained an output offset for the class-token row; weights
+half via `ocl_upload_weight` with precision=fp16; `test_vision` checks
+blocks 0/11/23 (relative L2 ≤ 2.6e-05, tol 1e-4) and embeddings (cosine
+1.000000, tol 0.9999/0.999 fp16) on all four photos, ~0.85 s/forward on
+Iris Xe — `ctest` 8/8). Next: **P5 text tower**.
 
 ## 0. Scope
 
