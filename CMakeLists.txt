@@ -96,5 +96,5 @@ clipcl_add_test(test_registry tests/test_registry.c src/registry.c
 # reference, on the auto-selected device, on a forced-CPU profile and
 # with half-precision weights. Skips (exit 77) without a device.
 clipcl_add_test(test_kernels tests/test_kernels.c src/compat.c
-                src/ocl_backend.c src/ops.c
+                src/ocl_backend.c src/ops.c src/pth_loader.c
                 ${CMAKE_CURRENT_BINARY_DIR}/kernels_cl.h)

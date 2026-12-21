@@ -36,10 +36,10 @@ struct ocl_backend {
     cl_ulong max_alloc;
     cl_ulong global_mem;
     int is_gpu;
-    int unified; /* CL_DEVICE_HOST_UNIFIED_MEMORY. */
-    int arch;    /* enum ocl_arch. */
-    int fp16w;   /* Weight matrices stored as half. */
-    int profile; /* Per-kernel timing (CLIPCL_PROFILE_KERNELS). */
+    int unified;    /* CL_DEVICE_HOST_UNIFIED_MEMORY. */
+    int arch;       /* enum ocl_arch. */
+    int fp16w;      /* Weight matrices stored as half. */
+    int profile;    /* Per-kernel timing (CLIPCL_PROFILE_KERNELS). */
     cl_mem staging; /* Pinned staging buffer (egpu). */
     void *staging_ptr;
     size_t staging_size;

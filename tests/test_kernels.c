@@ -43,10 +43,7 @@
 
 static uint64_t rng_s;
 
-static void rng_seed(uint64_t s)
-{
-    rng_s = s ? s : 0x9e3779b97f4a7c15ULL;
-}
+static void rng_seed(uint64_t s) { rng_s = s ? s : 0x9e3779b97f4a7c15ULL; }
 
 static uint64_t rng_next(void)
 {
@@ -94,10 +91,7 @@ static float h2f(uint16_t h)
     return f;
 }
 
-static float f16q(float v)
-{
-    return h2f(pth_f32_to_f16(v));
-}
+static float f16q(float v) { return h2f(pth_f32_to_f16(v)); }
 
 /* ---------------- comparison ---------------- */
 
@@ -123,8 +117,9 @@ static int cmp_buf(const double *got, const double *ref, size_t n,
         double tol = 1e-5 * maxref + floor_abs;
         int ok = worst <= tol;
 
-        CHECK_MSG(ok, "%s: max abs err %.3g at %zu > tol %.3g "
-                      "(max|ref| %.3g, floor %g)",
+        CHECK_MSG(ok,
+                  "%s: max abs err %.3g at %zu > tol %.3g "
+                  "(max|ref| %.3g, floor %g)",
                   what, worst, wi, tol, maxref, floor_abs);
         return ok;
     }
@@ -142,8 +137,8 @@ static double ref_act(double v, int act, float slope)
     case CLIPCL_ACT_LEAKY:
         return v >= 0 ? v : (double)slope * v;
     case CLIPCL_ACT_GELU_TANH:
-        return 0.5 * v * (1.0 + tanh(0.79788456080286536 *
-                                     (v + 0.044715 * v * v * v)));
+        return 0.5 * v *
+               (1.0 + tanh(0.79788456080286536 * (v + 0.044715 * v * v * v)));
     case CLIPCL_ACT_QGELU:
         return v * (1.0 / (1.0 + exp(-1.702 * v)));
     }
@@ -186,7 +181,7 @@ static void ref_layernorm(long rows, int C, const float *X, const float *g,
 
     for (r = 0; r < rows; r++) {
         const float *x = X + r * C;
-        double s = 0, mean, var, sc;
+        double s = 0, mean, var = 0, sc;
 
         for (c = 0; c < C; c++)
             s += x[c];
@@ -232,10 +227,9 @@ static void ref_softmax(long rows, int L, const float *S, float scale,
  * h * d .. h * d + d - 1. */
 static void ref_attention(const float *qkv, long qoff, int ldq,
                           const float *qkvb, long koff, int ldk,
-                          const float *qkvv, long voff, int ldv,
-                          const float *ohost, long ooff, int ldo, int Nq,
-                          int Nk, int nh, int d, float scale, int causal,
-                          double *o)
+                          const float *qkvv, long voff, int ldv, long ooff,
+                          int ldo, int Nq, int Nk, int nh, int d, float scale,
+                          int causal, double *o)
 {
     int h, i, j, c;
 
@@ -286,9 +280,10 @@ static void ref_patch_embed(int K, int C, int H, int W, int k, int s,
                 for (c = 0; c < C; c++)
                     for (i = 0; i < k; i++)
                         for (j = 0; j < k; j++)
-                            acc += (double)img[((size_t)c * H + oy * s + i) *
-                                                   W + ox * s + j] *
-                                   w[(size_t)c * k * k + i * k + j];
+                            acc +=
+                                (double)img[((size_t)c * H + oy * s + i) * W +
+                                            ox * s + j] *
+                                w[(size_t)c * k * k + i * k + j];
                 out[(size_t)o * Ho * Wo + oy * Wo + ox] = acc;
             }
 }
@@ -374,7 +369,6 @@ static void gemm_case(struct ops *o, const char *what, int M, int N, int K,
     float *Bq = halfb ? G_malloc((size_t)N * K * sizeof(float)) : NULL;
     cl_mem dA, dB, dC, dR = 0, db = 0;
     size_t i;
-    int j;
 
     for (i = 0; i < (size_t)M * K; i++)
         A[i] = rndf();
@@ -395,25 +389,24 @@ static void gemm_case(struct ops *o, const char *what, int M, int N, int K,
     dA = ocl_upload(o->ocl, A, (size_t)M * K * sizeof(float), what);
     dB = halfb ? ocl_upload_weight(o->ocl, Bf, (size_t)N * K, what)
                : ocl_upload(o->ocl, Bf, (size_t)N * K * sizeof(float), what);
+    /* inplace: the residual buffer IS the output buffer, the aliasing
+     * the kernel contract allows (C = act(A B + bias) + C in place). */
     dC = ocl_alloc(o->ocl, (size_t)M * N * sizeof(float), what);
-    if (bias) {
+    if (R && inplace)
+        ocl_write(o->ocl, dC, 0, R, (size_t)M * N * sizeof(float));
+    if (bias)
         db = ocl_upload(o->ocl, bias, (size_t)N * sizeof(float), what);
-    }
-    if (R)
-        dR = ocl_upload(o->ocl, inplace ? R : R, (size_t)M * N * sizeof(float),
-                        what);
+    if (R && !inplace)
+        dR = ocl_upload(o->ocl, R, (size_t)M * N * sizeof(float), what);
 
-    ops_gemm(o, M, N, K, ops_mat(dA, 0, K),
-             ops_mat(dB, 0, transb ? K : N), transb, ops_mat(dC, 0, N), 1, 1,
-             db, 0, dR, 0, 1.0f, act, use_bias || act ? 0.1f : 0.0f);
+    ops_gemm(o, M, N, K, ops_mat(dA, 0, K), ops_mat(dB, 0, transb ? K : N),
+             transb, ops_mat(dC, 0, N), 1, 1, db, 0,
+             R ? (inplace ? dC : dR) : 0, 0, 1.0f, act,
+             use_bias || act ? 0.1f : 0.0f);
     ocl_read(o->ocl, dC, 0, got, (size_t)M * N * sizeof(float));
 
-    for (i = 0; i < (size_t)M * N; i++)
-        ref[i] = 0; /* silence unused warnings on some paths */
     ref_gemm(M, N, K, A, halfb ? Bq : Bf, transb, bias, act,
              act == CLIPCL_ACT_LEAKY ? 0.1f : 0.0f, R, ref);
-    for (i = 0; i < (size_t)M * N; i++)
-        got[i] = (float)got[i]; /* no-op; keep types straight */
     {
         double *gd = G_malloc((size_t)M * N * sizeof(double));
 
@@ -422,7 +415,6 @@ static void gemm_case(struct ops *o, const char *what, int M, int N, int K,
         cmp_buf(gd, ref, (size_t)M * N, 0.0, what);
         G_free(gd);
     }
-    (void)j;
     G_free(A);
     G_free(Bf);
     G_free(Bq);
@@ -460,15 +452,12 @@ static void attn_case(struct ops *o, const char *what, int N, int nh, int d,
 
     ops_attention(o, ops_mat(dqkv, 0, 3 * nh * d),
                   ops_mat(dqkv, nh * d, 3 * nh * d),
-                  ops_mat(dqkv, 2 * nh * d, 3 * nh * d), ops_mat(do_, 0, nh * d),
-                  N, N, nh, d, scale, NULL, causal);
+                  ops_mat(dqkv, 2 * nh * d, 3 * nh * d),
+                  ops_mat(do_, 0, nh * d), N, N, nh, d, scale, NULL, causal);
     ocl_read(o->ocl, do_, 0, got, (size_t)o_n * sizeof(float));
 
-    ref_attention(qkv, 0, 3 * nh * d, qkv, nh * d, 3 * nh * d, qkv,
-                  2 * nh * d, 3 * nh * d, got, 0, nh * d, N, N, nh, d, scale,
-                  causal, ref);
-    for (i = 0; i < (size_t)o_n; i++)
-        ref[i] = ref[i]; /* keep */
+    ref_attention(qkv, 0, 3 * nh * d, qkv, nh * d, 3 * nh * d, qkv, 2 * nh * d,
+                  3 * nh * d, 0, nh * d, N, N, nh, d, scale, causal, ref);
     {
         double *gd = G_malloc((size_t)o_n * sizeof(double));
 
@@ -534,7 +523,8 @@ static void test_gemm_all(struct ops *o)
 {
     /* QKV-like: tokens x width, weight [out, in] (transb), no epilogue. */
     gemm_case(o, "gemm_qkv", 257, 768, 768, 1, 0, CLIPCL_ACT_NONE, 0, 0, 0);
-    /* MLP up with quick_gelu and bias; MLP down with residual. */
+    /* MLP up with quick_gelu and bias; MLP down with an in-place
+     * residual (the R buffer IS the C buffer, gemm_big aliasing). */
     gemm_case(o, "gemm_mlp_up", 257, 4096, 1024, 1, 1, CLIPCL_ACT_QGELU, 0, 0,
               0);
     gemm_case(o, "gemm_mlp_dn_res", 257, 1024, 4096, 1, 1, CLIPCL_ACT_NONE, 1,
@@ -544,8 +534,8 @@ static void test_gemm_all(struct ops *o)
     /* Small misaligned product: generic kernel, bounds paths. */
     gemm_case(o, "gemm_small", 100, 65, 33, 1, 0, CLIPCL_ACT_NONE, 0, 0, 0);
     /* quick_gelu alone, at the edges of the sigmoid. */
-    gemm_case(o, "gemm_qgelu_edges", 130, 128, 64, 1, 0, CLIPCL_ACT_QGELU, 0,
-              0, 0);
+    gemm_case(o, "gemm_qgelu_edges", 130, 128, 64, 1, 0, CLIPCL_ACT_QGELU, 0, 0,
+              0);
 }
 
 static void test_row_kernels(struct ops *o)
@@ -572,8 +562,7 @@ static void test_row_kernels(struct ops *o)
         dg = ocl_upload(o->ocl, g, (size_t)C * sizeof(float), "lng");
         db = ocl_upload(o->ocl, b, (size_t)C * sizeof(float), "lnb");
         /* In place: Y == X. */
-        ops_layernorm(o, rows, C, dX, dX, dg, db, 1e-5f, CLIPCL_ACT_NONE,
-                      0.0f);
+        ops_layernorm(o, rows, C, dX, dX, dg, db, 1e-5f, CLIPCL_ACT_NONE, 0.0f);
         ocl_read(o->ocl, dX, 0, got, (size_t)rows * C * sizeof(float));
         ref_layernorm(rows, C, X, g, b, 1e-5f, ref);
         {
@@ -605,8 +594,8 @@ static void test_row_kernels(struct ops *o)
         for (i = 0; i < (size_t)rows * C; i++)
             X[i] = rndf();
         dX = ocl_upload(o->ocl, X, (size_t)rows * C * sizeof(float), "lnX2");
-        ops_layernorm(o, rows, C, dX, dX, NULL, NULL, 1e-5f,
-                      CLIPCL_ACT_NONE, 0.0f);
+        ops_layernorm(o, rows, C, dX, dX, NULL, NULL, 1e-5f, CLIPCL_ACT_NONE,
+                      0.0f);
         ocl_read(o->ocl, dX, 0, got, (size_t)rows * C * sizeof(float));
         ref_layernorm(rows, C, X, NULL, NULL, 1e-5f, ref);
         {
@@ -962,10 +951,10 @@ static void test_misc(struct ops *o)
 
         for (i = 0; i < (size_t)C * H * W; i++)
             img[i] = rndf();
-        dimg = ocl_upload(o->ocl, img, (size_t)C * H * W * sizeof(float),
-                          "unfIn");
-        dout = ocl_alloc(o->ocl, (size_t)C * k * k * L * sizeof(float),
-                         "unfOut");
+        dimg =
+            ocl_upload(o->ocl, img, (size_t)C * H * W * sizeof(float), "unfIn");
+        dout =
+            ocl_alloc(o->ocl, (size_t)C * k * k * L * sizeof(float), "unfOut");
         ops_unfold(o, dimg, C, H, W, k, k, s, s, 0, 0, Ho, Wo, 0, L, dout);
         ocl_read(o->ocl, dout, 0, got, (size_t)C * k * k * L * sizeof(float));
         for (c = 0; c < C; c++)
@@ -1023,17 +1012,18 @@ int main(void)
     /* CPU profile: gemm_cpu_t / gemm_cpu_n. PoCL when present, else
      * the first device with the profile forced. */
     if (ocl_init(&ocl_cpu, "pocl", -1, 0, &why, err, sizeof err) != 0) {
-        if (ocl_init(&ocl_cpu, NULL, OCL_ARCH_CPU, 0, &why, err,
-                     sizeof err) != 0)
+        if (ocl_init(&ocl_cpu, NULL, OCL_ARCH_CPU, 0, &why, err, sizeof err) !=
+            0)
             TEST_SKIP(err);
     }
-    printf("cpu-profile device: %s [%s], profile %s (%s)\n", ocl_cpu.device_name,
-           ocl_cpu.platform_name, ocl_arch_name(ocl_cpu.arch), why);
+    printf("cpu-profile device: %s [%s], profile %s (%s)\n",
+           ocl_cpu.device_name, ocl_cpu.platform_name,
+           ocl_arch_name(ocl_cpu.arch), why);
     ops_init(&opsc, &ocl_cpu);
     gemm_case(&opsc, "cpu_t_qkv", 257, 768, 768, 1, 0, CLIPCL_ACT_NONE, 0, 0,
               0);
-    gemm_case(&opsc, "cpu_n_patch", 1024, 256, 588, 0, 0, CLIPCL_ACT_NONE, 0,
-              0, 0);
+    gemm_case(&opsc, "cpu_n_patch", 1024, 256, 588, 0, 0, CLIPCL_ACT_NONE, 0, 0,
+              0);
     gemm_case(&opsc, "cpu_t_small_res", 100, 65, 33, 1, 1, CLIPCL_ACT_RELU, 1,
               0, 0);
     ops_free(&opsc);
@@ -1046,8 +1036,8 @@ int main(void)
         ops_init(&opsh, &ocl_h);
         gemm_case(&opsh, "h_small", 100, 65, 33, 1, 0, CLIPCL_ACT_NONE, 0, 0,
                   1);
-        gemm_case(&opsh, "h_big_qgelu", 257, 1024, 1024, 1, 1,
-                  CLIPCL_ACT_QGELU, 0, 0, 1);
+        gemm_case(&opsh, "h_big_qgelu", 257, 1024, 1024, 1, 1, CLIPCL_ACT_QGELU,
+                  0, 0, 1);
         ops_free(&opsh);
         ocl_free(&ocl_h);
     }

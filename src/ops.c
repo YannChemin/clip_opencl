@@ -67,8 +67,7 @@ void ops_report(void)
                 "%-16s %9.1f ms %8ld calls %10.1f MiB %8.1f GB/s %9.1f "
                 "GFLOP/s\n",
                 prof[i].what, prof[i].ms, prof[i].calls,
-                prof[i].bytes / (1 << 20),
-                prof[i].bytes / (prof[i].ms * 1e6),
+                prof[i].bytes / (1 << 20), prof[i].bytes / (prof[i].ms * 1e6),
                 prof[i].flops / (prof[i].ms * 1e6));
         ms += prof[i].ms;
         bytes += prof[i].bytes;
@@ -79,8 +78,8 @@ void ops_report(void)
         fprintf(stderr,
                 "%-16s %9.1f ms %8ld calls %10.1f MiB %8.1f GB/s %9.1f "
                 "GFLOP/s\n",
-                "TOTAL", ms, calls, bytes / (1 << 20),
-                bytes / (ms * 1e6), flops / (ms * 1e6));
+                "TOTAL", ms, calls, bytes / (1 << 20), bytes / (ms * 1e6),
+                flops / (ms * 1e6));
 }
 
 static void run1d(struct ops *o, cl_kernel k, size_t n, const char *what,
@@ -132,24 +131,12 @@ void ops_init(struct ops *o, struct ocl_backend *ocl)
 
 void ops_free(struct ops *o)
 {
-    cl_kernel *ks[] = {&o->gemm,
-                       &o->gemm_big,
-                       &o->gemm_cpu_t,
-                       &o->gemm_cpu_n,
-                       &o->gemm_h,
-                       &o->gemm_big_h,
-                       &o->gemm_cpu_t_h,
-                       &o->gemm_cpu_n_h,
-                       &o->layernorm,
-                       &o->l2norm_rows,
-                       &o->softmax_rows,
-                       &o->attention,
-                       &o->unfold,
-                       &o->transpose2d,
-                       &o->act_map,
-                       &o->axpby,
-                       &o->rff,
-                       &o->topk};
+    cl_kernel *ks[] = {&o->gemm,         &o->gemm_big,     &o->gemm_cpu_t,
+                       &o->gemm_cpu_n,   &o->gemm_h,       &o->gemm_big_h,
+                       &o->gemm_cpu_t_h, &o->gemm_cpu_n_h, &o->layernorm,
+                       &o->l2norm_rows,  &o->softmax_rows, &o->attention,
+                       &o->unfold,       &o->transpose2d,  &o->act_map,
+                       &o->axpby,        &o->rff,          &o->topk};
     size_t i;
 
     if (!o->ocl)
@@ -189,8 +176,7 @@ void ops_gemm(struct ops *o, int M, int N, int K, struct opnd A, struct opnd B,
      * aligned; small or misaligned products use the generic kernel. */
     int big = M >= 128 && N >= 64 && K % 4 == 0 && A.ld % 4 == 0 &&
               A.off % 4 == 0 && A.s0 % 4 == 0 && A.s1 % 4 == 0 &&
-              B.ld % 4 == 0 && B.off % 4 == 0 && B.s0 % 4 == 0 &&
-              B.s1 % 4 == 0;
+              B.ld % 4 == 0 && B.off % 4 == 0 && B.s0 % 4 == 0 && B.s1 % 4 == 0;
     int tile = big ? 128 : 64;
     int half = o->ocl->fp16w && ocl_is_half(o->ocl, B.buf);
     int cpu = o->ocl->arch == OCL_ARCH_CPU;
@@ -268,8 +254,8 @@ void ops_linear(struct ops *o, int rows, int in, int out, cl_mem X, long xoff,
                 int residual)
 {
     ops_gemm(o, rows, out, in, ops_mat(X, xoff, in), ops_mat(W, 0, in), 1,
-             ops_mat(Y, yoff, out), 1, 1, b, 0, residual ? Y : NULL, yoff,
-             1.0f, act, slope);
+             ops_mat(Y, yoff, out), 1, 1, b, 0, residual ? Y : NULL, yoff, 1.0f,
+             act, slope);
 }
 
 void ops_unfold(struct ops *o, cl_mem in, int C, int H, int W, int kh, int kw,
@@ -277,8 +263,7 @@ void ops_unfold(struct ops *o, cl_mem in, int C, int H, int W, int kh, int kw,
                 cl_mem out)
 {
     cl_kernel k = o->unfold;
-    cl_int v[13] = {C,     H,     W,  kh, kw, sy, sx,
-                    py,    px,    Ho, Wo, l0,  n};
+    cl_int v[13] = {C, H, W, kh, kw, sy, sx, py, px, Ho, Wo, l0, n};
     size_t gs[2] = {round_up((size_t)n, 64), (size_t)C * kh * kw},
            ls[2] = {64, 1};
     int i;
@@ -319,8 +304,8 @@ void ops_patch_embed(struct ops *o, cl_mem in, int C, int H, int W, cl_mem wt,
     /* W (K, C k k) times the unfolded patches: one GEMM, no bias (CLIP's
      * patch-embed conv has none). */
     ops_gemm(o, K, L, Kd, ops_mat(wt, 0, Kd), ops_mat(o->scratch, 0, L), 0,
-             ops_mat(out, 0, L), 1, 1, NULL, 0, NULL, 0, 1.0f,
-             CLIPCL_ACT_NONE, 0.0f);
+             ops_mat(out, 0, L), 1, 1, NULL, 0, NULL, 0, 1.0f, CLIPCL_ACT_NONE,
+             0.0f);
 }
 
 /* Work-group size of the row kernels: up to 256, a power of two. */
@@ -484,7 +469,7 @@ void ops_rff(struct ops *o, cl_mem V, cl_mem B, cl_mem Out, int n, int E)
 void ops_topk(struct ops *o, cl_mem S, long lds, cl_mem Vals, cl_mem Idxs,
               int n, int k, int rows)
 {
-    cl_kernel k = o->topk;
+    cl_kernel krn = o->topk;
     cl_int cn = count(n, "topk row length"), ck = k, crows = rows;
     cl_long clds = lds;
     size_t gs = (size_t)rows * 256, ls = 256;
@@ -493,14 +478,14 @@ void ops_topk(struct ops *o, cl_mem S, long lds, cl_mem Vals, cl_mem Idxs,
         G_fatal_error(_("OpenCL: topk k=%d not in 1..32"), k);
     if (n < 1 || rows < 1)
         G_fatal_error(_("OpenCL: topk n=%d rows=%d"), n, rows);
-    SETARG(k, 0, S);
-    SETARG(k, 1, clds);
-    SETARG(k, 2, Vals);
-    SETARG(k, 3, Idxs);
-    SETARG(k, 4, cn);
-    SETARG(k, 5, ck);
-    SETARG(k, 6, crows);
+    SETARG(krn, 0, S);
+    SETARG(krn, 1, clds);
+    SETARG(krn, 2, Vals);
+    SETARG(krn, 3, Idxs);
+    SETARG(krn, 4, cn);
+    SETARG(krn, 5, ck);
+    SETARG(krn, 6, crows);
     /* Each item reads its strided chunk once (n floats per row total),
      * the merge rounds read local memory only. */
-    ops_run(o->ocl, k, 1, &gs, &ls, "topk", 4.0 * n * rows, 0.0);
+    ops_run(o->ocl, krn, 1, &gs, &ls, "topk", 4.0 * n * rows, 0.0);
 }

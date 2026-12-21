@@ -139,8 +139,8 @@ static int list_candidates(const char *sel, struct candidate *out, int max)
 
                 clGetDeviceInfo(devices[d], CL_DEVICE_NAME, sizeof(dname),
                                 dname, NULL);
-                clGetDeviceInfo(devices[d], CL_DEVICE_TYPE, sizeof(type),
-                                &type, NULL);
+                clGetDeviceInfo(devices[d], CL_DEVICE_TYPE, sizeof(type), &type,
+                                NULL);
                 if (sel) {
                     if (pass == 1 ||
                         !(contains_nocase(pname, sel) ||
@@ -433,7 +433,8 @@ cl_mem ocl_alloc(struct ocl_backend *ocl, size_t n, const char *what)
         G_fatal_error(
             _("OpenCL: buffer <%s> needs %lu MiB, more than the device "
               "maximum allocation of %lu MiB"),
-            what, (unsigned long)(n >> 20), (unsigned long)(ocl->max_alloc >> 20));
+            what, (unsigned long)(n >> 20),
+            (unsigned long)(ocl->max_alloc >> 20));
     /* A CPU device gets buffers in host memory. On an integrated GPU the
      * driver places them: host-allocated buffers made Intel's kernels
      * about 15 % slower; transfers are mapped instead (ocl_write). */
@@ -474,9 +475,8 @@ static void *staging(struct ocl_backend *ocl, size_t n)
         clFinish(ocl->queue);
         clReleaseMemObject(ocl->staging);
     }
-    ocl->staging =
-        clCreateBuffer(ocl->context, CL_MEM_READ_WRITE | CL_MEM_ALLOC_HOST_PTR,
-                       n, NULL, &err);
+    ocl->staging = clCreateBuffer(
+        ocl->context, CL_MEM_READ_WRITE | CL_MEM_ALLOC_HOST_PTR, n, NULL, &err);
     ocl_check(err, "clCreateBuffer (staging)");
     ocl->staging_ptr = clEnqueueMapBuffer(ocl->queue, ocl->staging, CL_TRUE,
                                           CL_MAP_READ | CL_MAP_WRITE, 0, n, 0,

@@ -13,7 +13,13 @@ commits.
 Status: **P0 done** (golden refs in `tests/ref/golden`). **P1 done**
 (safetensors + torch-zip readers with bare-tensor support, SHA-256,
 resumable fetch, pinned 24-artifact registry, fp16-on-load, CMake build +
-`ctest` 5/5, all weights verified in `$HOME/models`). Next: **P2 kernels**.
+`ctest` 5/5, all weights verified in `$HOME/models`). **P2 done**
+(`src/kernels.cl`: GEMM family with `gemm_big`/CPU variants and a half-weight
+program, LayerNorm, softmax, flash attention with a causal flag, unfold,
+transpose, quick-GELU, RFF, top-k, L2-norm; `src/ocl_backend.c` device
+selection + profiles; `src/ops.c` host wrappers + `CLIPCL_PROFILE_KERNELS`;
+`test_kernels` checks every kernel against a double reference on igpu, forced
+cpu and fp16 paths — `ctest` 6/6). Next: **P3 model loading**.
 
 ## 0. Scope
 
