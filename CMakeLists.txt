@@ -1,0 +1,94 @@
+# libclipcl: CLIP ViT-L/14, GeoCLIP and StreetCLIP image geolocation with
+# OpenCL, and the clipcl command.
+# SPDX-License-Identifier: Unlicense
+cmake_minimum_required(VERSION 3.16)
+project(clipcl VERSION 0.1.0 LANGUAGES C)
+
+include(GNUInstallDirs)
+set(SOVERSION 0)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE RelWithDebInfo)
+endif()
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+
+find_package(CURL REQUIRED)
+# OpenCL arrives with the kernels in P2; P1 is weights, fetch and build.
+
+add_custom_command(
+  OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/kernels_cl.h
+  COMMAND ${CMAKE_COMMAND} -DIN=${CMAKE_CURRENT_SOURCE_DIR}/src/kernels.cl
+          -DOUT=${CMAKE_CURRENT_BINARY_DIR}/kernels_cl.h
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_kernels.cmake
+  DEPENDS src/kernels.cl cmake/embed_kernels.cmake
+  COMMENT "Embedding OpenCL kernels")
+
+add_library(clipcl SHARED
+  src/api.c src/compat.c src/download.c src/pth_loader.c
+  src/registry.c src/safetensors.c src/sha256.c
+  ${CMAKE_CURRENT_BINARY_DIR}/kernels_cl.h)
+target_include_directories(clipcl
+  PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+         $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+  PRIVATE src ${CMAKE_CURRENT_BINARY_DIR})
+target_compile_definitions(clipcl PRIVATE _GNU_SOURCE CLIPCL_BUILDING)
+target_compile_options(clipcl PRIVATE -O3 -Wall -Wextra
+                       -Wno-unused-parameter -Wno-sign-compare)
+target_link_libraries(clipcl PRIVATE CURL::libcurl m)
+set_target_properties(clipcl PROPERTIES
+  VERSION ${PROJECT_VERSION} SOVERSION ${SOVERSION}
+  C_VISIBILITY_PRESET hidden)
+
+add_executable(clipcl-cli cli/clipcl.c)
+target_link_libraries(clipcl-cli PRIVATE clipcl)
+target_compile_definitions(clipcl-cli PRIVATE _GNU_SOURCE)
+target_compile_options(clipcl-cli PRIVATE -Wall -Wextra -Wno-unused-parameter)
+set_target_properties(clipcl-cli PROPERTIES OUTPUT_NAME clipcl)
+
+configure_file(clipcl.pc.in clipcl.pc @ONLY)
+
+install(TARGETS clipcl EXPORT clipclTargets
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+include(CMakePackageConfigHelpers)
+set(CLIPCL_CMAKEDIR ${CMAKE_INSTALL_LIBDIR}/cmake/clipcl)
+install(EXPORT clipclTargets NAMESPACE clipcl:: DESTINATION ${CLIPCL_CMAKEDIR})
+configure_package_config_file(cmake/clipcl-config.cmake.in
+  ${CMAKE_CURRENT_BINARY_DIR}/clipcl-config.cmake
+  INSTALL_DESTINATION ${CLIPCL_CMAKEDIR})
+write_basic_package_version_file(
+  ${CMAKE_CURRENT_BINARY_DIR}/clipclConfigVersion.cmake
+  COMPATIBILITY SameMinorVersion)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/clipcl-config.cmake
+              ${CMAKE_CURRENT_BINARY_DIR}/clipclConfigVersion.cmake
+        DESTINATION ${CLIPCL_CMAKEDIR})
+install(TARGETS clipcl-cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES include/clipcl.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/clipcl.pc
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
+
+# Tests: each executable compiles the library sources it needs directly
+# (the shared library hides its internals). Weights live in $HOME/models
+# ($CLIPCL_MODELS_DIR overrides); tests skip with exit 77 when absent.
+enable_testing()
+
+function(clipcl_add_test name)
+  add_executable(${name} ${ARGN})
+  target_include_directories(${name} PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests ${CMAKE_CURRENT_BINARY_DIR})
+  target_compile_definitions(${name} PRIVATE _GNU_SOURCE)
+  target_compile_options(${name} PRIVATE -O2 -Wall -Wextra
+                          -Wno-unused-parameter -Wno-sign-compare)
+  target_link_libraries(${name} PRIVATE CURL::libcurl m)
+  add_test(NAME ${name} COMMAND ${name})
+endfunction()
+
+clipcl_add_test(test_pth tests/test_pth.c src/compat.c src/pth_loader.c)
+clipcl_add_test(test_safetensors tests/test_safetensors.c src/compat.c
+                src/pth_loader.c src/safetensors.c)
+clipcl_add_test(test_sha256 tests/test_sha256.c src/sha256.c)
+clipcl_add_test(test_download tests/test_download.c src/sha256.c
+                src/download.c)
+clipcl_add_test(test_registry tests/test_registry.c src/registry.c
+                src/sha256.c)

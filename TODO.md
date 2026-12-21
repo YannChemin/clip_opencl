@@ -1,0 +1,200 @@
+# clip_opencl: TODO
+
+A native C + OpenCL port of CLIP ViT-L/14 (image and text encoders), of
+GeoCLIP's image head and location encoder, and of StreetCLIP, as the
+library `libclipcl`: GPS guesses for a photo (GeoCLIP) and zero-shot label
+ranking (StreetCLIP, CLIP) without PyTorch, `transformers`, CUDA or Python
+at run time. This is geovision TODO item 16.
+
+The work plan is in Section 5. Each phase ends with its tests passing
+against the PyTorch reference dumps of P0. Do not commit or push: the user
+commits.
+
+Status: **P0 done** (golden refs in `tests/ref/golden`). **P1 done**
+(safetensors + torch-zip readers with bare-tensor support, SHA-256,
+resumable fetch, pinned 24-artifact registry, fp16-on-load, CMake build +
+`ctest` 5/5, all weights verified in `$HOME/models`). Next: **P2 kernels**.
+
+## 0. Scope
+
+- **A. CLIP ViT-L/14 image encoder**, 224 px (openai) and 336 px
+  (StreetCLIP): image embedding (768).
+- **B. CLIP text encoder** (12 layers, 768 wide, 77 tokens): text
+  embedding (768), for zero-shot ranking.
+- **C. GeoCLIP**: image MLP on the CLIP embedding, location encoder, the
+  100 000-point GPS gallery encoded once and cached on disk, top-k GPS
+  guesses with probabilities; optional user gallery (`--gallery file.csv`,
+  for example places from `~/GISDATA`).
+- **D. StreetCLIP**: CLIP ViT-L/14-336 weights fine-tuned for
+  geolocation; rank labels (countries, regions, scene types) for a photo.
+
+Out of scope: training.
+
+Deliverables, as yolocl / sam3cl 0.2.0 (library first):
+
+- `libclipcl.so.0`, header `include/clipcl.h` (`libclipcl-dev`,
+  pkg-config `clipcl`, CMake `clipcl::clipcl`);
+- command `clipcl` (`clipcl geolocate`, `clipcl rank`, `clipcl embed`,
+  `clipcl info`, `clipcl fetch`, `clipcl selftest`), `--json`;
+- Python module `clipcl` (`python3-clipcl`): ctypes, numpy in/out;
+- Debian packages `libclipcl0`, `libclipcl-dev`, `clipcl`,
+  `python3-clipcl`, with the full construct of
+  `~/dev/delineate_opencl/TODO.md` Section 6;
+- weights fetched on the first run into `$HOME/models/geoclip/` and
+  `$HOME/models/streetclip/` (sizes printed, asked first).
+
+**Independence from geovision.** `clipcl` is a standalone tool, installed
+by the user before geovision can use it. geovision only detects it
+(`clipcl info --json`, `import clipcl`) and calls it; it never builds,
+installs or downloads anything for it.
+
+## 1. Sources & local files
+
+| What | Where | Notes |
+|---|---|---|
+| GeoCLIP source | `~/dev/geo-clip` | commit 38cf5e3 (17 Nov 2026), MIT |
+| GeoCLIP heads | `geoclip/model/weights/{image_encoder_mlp_weights.pth (3.9 MB), location_encoder_weights.pth (38 MB), logit_scale_weights.pth}` | torch zip format |
+| GPS gallery | `geoclip/model/gps_gallery/coordinates_100K.csv` | `LAT,LON`, 100 000 rows |
+| CLIP ViT-L/14 | `~/dev/clip-vit-large-patch14` (`model.safetensors` 1.7 GB, `vocab.json`, `merges.txt`, `preprocessor_config.json`) | openai/clip-vit-large-patch14, MIT; link or copy into `~/models/geoclip/clip-vit-large-patch14` |
+| Text-encoder-only file | `~/models/geoclip/ViT-L-14-GmP-ft-TE-only-HF-format.safetensors` | no vision tower: **not usable** for GeoCLIP; report and ignore |
+| StreetCLIP | HF `geolocal/StreetCLIP` (ViT-L/14-336, 1.7 GB) | not downloaded; licence *to verify* on the card (believed CC-BY-NC-4.0) before fetching |
+| Current geovision clients | `~/dev/MCP_geovision/src/geovision/models.py` `geoclip_predict`, `streetclip_rank` | PyTorch + transformers; gallery features cached per process |
+| ViT-L/14 kernels to reuse | `~/dev/i.coregistration.opencl/roma.c` (DINOv2 ViT-L/14: same width 1024, 24 blocks, 16 heads, patch 14), `~/dev/i.sam3.opencl` (`gemm_big`), `~/dev/i.dofa.opencl` (ViT) | Section 9 |
+| BPE tokenizer to reuse | `~/dev/sam3_opencl/src/tokenizer.c` (CLIP's `bpe_simple_vocab_16e6.txt.gz`, installed by `libsam3cl0` in `/usr/share/sam3cl/`) | context 32 there, 77 here |
+| torch zip reader | `~/dev/i.coregistration.opencl/pth_loader.c` | for the GeoCLIP `.pth` heads |
+
+## 2. Model specification
+
+### 2.1 Image preprocessing (`preprocessor_config.json`)
+
+Resize the shortest side to 224 (336 for StreetCLIP), bicubic
+(`resample 3`, PIL with antialias: implement PIL's separable filter with
+the support scaled by the downscale factor, or parity fails), centre crop
+224 x 224, RGB / 255, normalise with mean (0.48145466, 0.4578275,
+0.40821073) and std (0.26862954, 0.26130258, 0.27577711).
+
+### 2.2 Vision tower (CLIP ViT-L/14)
+
+Patch embedding conv 3 -> 1024, kernel 14, stride 14, **no bias**;
+class token + 256 patches = 257 tokens (577 at 336); learned position
+embedding; `pre_layrnorm`; 24 pre-norm blocks (LN eps 1e-5, 16 heads of
+64, MLP 1024 -> 4096 -> 1024 with **quick_gelu** `x * sigmoid(1.702 x)`);
+`post_layernorm` on the class token; `visual_projection` 1024 -> 768,
+no bias. Differences from RoMa's DINOv2: no LayerScale, quick_gelu
+instead of GELU, `pre_layrnorm`, no registers.
+
+### 2.3 Text tower
+
+BPE (49 408 tokens), start 49406, end 49407, pad = end token, context 77,
+lower-case cleaning; token + position embeddings; 12 pre-norm causal
+blocks (768 wide, 12 heads, MLP 3072, quick_gelu); `final_layer_norm`;
+pooled at the end-token position (`argmax(input_ids)`, the legacy path
+since `eos_token_id` is 2 in the config); `text_projection` 768 -> 768,
+no bias. Logits = `exp(logit_scale)` x cosine.
+
+### 2.4 GeoCLIP
+
+- Image head: CLIP image embedding (768) -> Linear 768 -> 768, ReLU,
+  Linear 768 -> 512.
+- Location encoder: (lat, lon) in degrees -> Equal Earth projection
+  (A1 1.340264, A2 -0.081106, A3 0.000893, A4 0.003796, scale 66.50336 /
+  180); three capsules with sigma 1, 16, 256, each: random Fourier
+  features with a stored `b` [256, 2], `cat(cos 2 pi B v, sin 2 pi B v)`
+  (512) -> Linear 512 -> 1024, ReLU, 1024 -> 1024, ReLU, 1024 -> 1024,
+  ReLU -> head 1024 -> 512; the three outputs **summed**.
+- Prediction: both normalised, `exp(logit_scale)` x image . gallery^T,
+  softmax over the gallery, top-k.
+- Gallery cache: 100 000 x 512 normalised features (205 MB fp32, 102 MB
+  fp16) in `$HOME/models/geoclip/gallery-<sha1 of weights and csv>.bin`,
+  built once (about 2 TFLOP), reused by every call.
+
+## 3. Budget on the target machine
+
+Iris Xe (NEO), 15 GB: vision tower 304 M params (1.2 GB fp32, 0.6 GB
+fp16), text tower 123 M (0.5 GB); about 160 GFLOP per image at 224 and
+350 at 336, so well under a second per image at 900 GFLOP/s; gallery build
+a few seconds once.
+
+## 4. Conventions for this repository
+
+As `~/dev/hypersigma_opencl/TODO.md` Section 4, with the prefix `clipcl`
+/ `CLIPCL_`: C11, CMake, clang-format; Unlicense with SPDX headers and no
+COPYRIGHT line, upstream notices (CLIP, GeoCLIP: MIT) in `NOTICE`;
+embedded kernels; `--profile auto|cpu|igpu|dgpu|egpu`
+(`CLIPCL_PROFILE`), logged, loud failure when forced; `--precision
+fp32|fp16`; the bandwidth rules (iGPU mapping, fused epilogues, resident
+weights); `cpu` kernels or host BLAS; `CLIPCL_PROFILE_KERNELS=1`;
+MetaMonitor slots `clipcl-<command>-<pid>` citing
+https://github.com/YannChemin/MetaMonitor; weights in
+`$CLIPCL_MODELS` or `$HOME/models/{geoclip,streetclip}`; offline after
+the first fetch (`--no-download`, `CLIPCL_OFFLINE=1`); no git commits.
+
+## 5. Work plan
+
+- **P0 Reference (PyTorch, tests only):** venv with torch CPU and
+  transformers; golden dumps on `geoclip/images/Kauai.png` and three
+  photos from `~/RSDATA`: preprocessed tensor, every vision block, image
+  and text embeddings, GeoCLIP location features for 1 000 gallery
+  points, top-5 GPS; StreetCLIP only after its licence check and download.
+- **P1 Weights:** safetensors reader (CLIP, StreetCLIP), torch zip reader
+  (GeoCLIP heads, from `pth_loader.c`), conversion to fp16 on load;
+  first-run fetch with `.part`, resume, sha256, sizes printed.
+- **P2 Kernels:** GEMM with epilogues (bias, quick_gelu, residual) from
+  `gemm_big`; LayerNorm; attention for 257/577 tokens (flash-style,
+  softmax fused) and causal 77; patch-embed GEMM; RFF cos/sin; top-k.
+- **P3 Preprocessing:** PIL-exact bicubic resize, crop, normalise;
+  GDAL or stb-style reading of JPEG/PNG/TIFF in the command only.
+- **P4 Vision tower, P5 text tower, P6 GeoCLIP, P7 StreetCLIP**, each
+  checked block by block against P0.
+- **P8 Interfaces:** C API (`clipcl_abi_version`, context, `clipcl_model_load`
+  kinds `CLIPCL_CLIP_L14`, `CLIPCL_STREETCLIP`, `CLIPCL_GEOCLIP`;
+  `clipcl_image_embed`, `clipcl_text_embed`, `clipcl_rank`,
+  `clipcl_geolocate(top_k, gallery)`, `clipcl_gallery_build`; error codes
+  and message buffer, progress and log callbacks, no global state,
+  `-fvisibility=hidden`); CLI; Python module (`Context`, `Model`,
+  `geolocate(img, top_k) -> [(lat, lon, p)]`, `rank(img, labels)`,
+  ABI check at import); pkg-config, CMake config, `clipcl.1`,
+  `libclipcl.3`.
+- **P9 Performance** (mains power, `upower` logged): NEO, rusticl, PoCL
+  `cpu`; fp16 vs fp32.
+- **P10 Packaging:** four packages, symbols file, autopkgtest, lintian
+  `-I --pedantic` clean, schroot install test.
+- **P11 Geovision (item 16):** `geoclip_predict` and `streetclip_rank`
+  call `clipcl` through `python3-clipcl`; fake-module test; `transformers`
+  and the `~/dev/geo-clip` path leave the run time (feeds item 19).
+
+## 6. Validation tolerances
+
+Each kernel max abs error <= 1e-5 x max; each block relative L2 <= 1e-4;
+embeddings cosine >= 0.9999 (fp16 >= 0.999); GeoCLIP top-5 identical in
+order on the P0 images, probabilities within 1e-3; rank order identical
+for StreetCLIP labels.
+
+## 7. Open questions & risks
+
+1. StreetCLIP licence (believed non-commercial): check the card, ask
+   before the 1.7 GB download; keep it optional.
+2. PIL bicubic parity: small resize differences shift the embedding;
+   test against PIL, not against a textbook bicubic.
+3. Non-ASCII labels: sam3cl's tokenizer refuses them; implement the
+   Unicode cleaning (ftfy-like NFC + whitespace) or fail loudly.
+4. Gallery cache invalidation: key it on the weights and CSV hashes.
+
+## 8. Effort, *estimate*
+
+P0-P1 1 day; P2-P3 1.5; P4-P7 1.5-2; P8 1.5; P9-P10 1-1.5; P11 0.25.
+**Total 6.5-8 working days.**
+
+## 9. Other tools used, their OpenCL versions & PyTorch/CUDA dependencies
+
+Checked 18 December 2026 against the local trees and `github.com/YannChemin`.
+
+| Component used | Upstream needs | OpenCL version on this PC | Public on GitHub |
+|---|---|---|---|
+| CLIP ViT-L/14 via `transformers` (GeoCLIP, StreetCLIP) | PyTorch, `transformers`; CUDA optional | none yet (this project); closest ViT-L/14: `i.coregistration.opencl` `roma.c` (DINOv2) | yes |
+| openai CLIP reference code | PyTorch; CUDA by default | none | - |
+| GeoCLIP heads and location encoder | PyTorch | none yet (this project) | - |
+| BPE tokenizer | Python (`ftfy`, `regex`) | `sam3_opencl` (`tokenizer.c`, C) | yes |
+| GEMM, progress | - | `i.sam3.opencl` | yes |
+| ViT blocks (other) | - | `i.dofa.opencl` | yes |
+| kernel embedding, JSON, Debian shape | - | `yolo_opencl`, `sam3_opencl` | yes |
