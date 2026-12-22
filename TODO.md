@@ -118,7 +118,138 @@ verified against a staging prefix with both a pkg-config and a
 checks the goldens end-to-end, the error matrix, fp16, RGBA and
 padded-stride images, and the gallery cache round-trip in a hermetic
 symlinked model dir — `ctest` 12/12.
-Next: **P9 Performance**.
+
+**Test hermeticity fix** (2026-12-22, found by running the suite on a
+second machine): `test_sha256`, `test_download` and `test_geoclip` wrote
+their scratch files under a hard-coded `/tmp/opencode`, which only
+exists on the development machine, so both failed `f != NULL`
+elsewhere. `tests/test_util.h` gained `clipcl_test_tmp()` and
+`clipcl_test_tmpdir()` ($TMPDIR else /tmp, the pid in the name, mode
+0700, cleaned up); `test_download` now builds its source, destination
+and `.corrupt` paths from one scratch dir. `ctest` 12/12 on both
+machines after that.
+
+**P9 Performance — started, not finished.** The harness is in place:
+`tools/bench.c` (public API only, like the command, no GDAL: a
+deterministic synthetic 512x504 photo; the stages `image224`,
+`image336`, `text5`, `geolocate` and `locenc`; GFLOP per stage from
+§2/§3 and the capsule widths of §2.4, 18.87 MFLOP per gallery point;
+TSV out — stage, platform, device, profile, precision, iters, median,
+best, gflops, GFLOP/s, model load s; `--stage/--iters/--warmup`,
+`--device/--profile/--precision`, `--stages` (timestamps the progress
+callbacks), `--kernel-profile` (turns on `CLIPCL_PROFILE_KERNELS` and
+dumps the per-kernel table at the end); the `locenc` stage loads a
+symlink-sealed copy of the geoclip folder made in the cwd, so the fresh
+2000-point CSVs write their gallery caches there and never into
+`~/models`). `tools/bench_sweep.sh` runs every stage as its own process
+and logs the power state (upower, else the sysfs `online` flag, else
+`?`) and the load average on every line, per §4; `CASES="label|profile|device"`
+picks the backends. CMake target `clipcl-bench`, not installed.
+`clipcl-bench` compiles warning-free.
+
+Second machine, `yann@10.42.0.89` (`debiantest`: Ryzen 9 3950X 16c/32t,
+31 GB, AMD Polaris10 through Mesa `rusticl` + PoCL `cpu-haswell`, Debian
+13, kernel 6.12.122+deb13). Code rsynced to `~/dev/clip_opencl`,
+weights to `~/models/{geoclip,streetclip}`; Release build, **zero
+warnings**, **`ctest` 12/12** with `auto` picking `dgpu`/rusticl — so
+the kernels, both towers, GeoCLIP and StreetCLIP are validated against
+the P0 goldens on a second vendor and driver: geolocate Kauai top-5
+lat/lon identical to the golden to 5 decimals, probabilities max
+|delta| 6.5e-5 (tolerance 1e-3), StreetCLIP nagasaki rank order
+identical (Japan 0.900283). `python/tests/clipcl_test.py`: **13
+passed** (system python3, `CLIPCL_LIBRARY=build/libclipcl.so.0`,
+`CLIPCL_TEST_KAUAI=/tmp/Kauai.png`).
+
+Measured so far (dgpu, rusticl, fp32): `image224` median 0.2454 s =
+**651.9 GFLOP/s**, model load 0.62 s, i.e. ~4 images/s end to end
+single-stream. That one run is the only GPU number on that box: the
+`sweep`'s `dgpu` cases took the machine down twice, hard — `last -x`
+marks both sessions `crash`, `journalctl -b -1` stops mid-user-session
+at 10:04:24 with no shutdown record, and the kernel journal is not
+readable by this user (not in `adm`/`systemd-journal`, `sudo` needs a
+password). `/tmp` there is a tmpfs, so the run's TSV was lost with the
+reboot. Before blaming the port, check on that box:
+`sudo journalctl -b -1 -k | tail -100`, `dmesg -T | grep -i amdgpu`
+(resets, GPU hangs), whether the running GNOME/gdm session shares that
+GPU with the bench, and the PSU headroom (`~/dev` already holds
+`amdgpu-barco-mxrt8700-67d4-fix` and `amdgpu-fix-build` work for AMD
+boards). Then re-run **one** dgpu case (`--stage image224 --iters 2`)
+from a `setsid` shell writing into `$HOME`, never `/tmp`.
+
+The `cpu` sweep (PoCL `cpu-haswell`, and it died partway when the box
+went down) did get through six runs; from
+`yann@10.42.0.89:~/clipcl_sweep_cpu.tsv`:
+
+| stage | precision | median s | GFLOP/s |
+|---|---|---|---|
+| image224 | fp32 | 0.8330 | 192.1 |
+| image336 | fp32 | FAILED | |
+| text5 | fp32 | 0.5272 | 179.7 |
+| geolocate | fp32 | 1.0370 | 154.4 |
+| locenc | fp32 | FAILED | |
+| image224 | fp16 | 1.0135 | 157.9 |
+
+So: ~1.2 images/s single-stream on 16 Zen2 cores, ~0.5 s for five text
+prompts, and fp16 **slower** on the CPU (157.9 against 192.1 GFLOP/s),
+the same way hypersigma saw it on iGPU — half storage costs more in
+conversion than it saves in bandwidth there. A second dgpu run agrees
+with the first: `image224` fp32 median 0.2533 s = **631.7 GFLOP/s**
+(cold model load 3.09 s, warm 0.62 s). Both harness problems the sweep
+showed are now understood:
+
+- the mangled `label` column came from POSIX `sh` having no `local`:
+  `run_case`'s `label=$1` wrote the caller's loop variable, so labels
+  grew into `cpu-fp32-image224-fp32-image336-...`. Parameters renamed
+  inside `run_case`; checked with `BENCH=/bin/echo CASES="a|auto|
+  b|cpu|haswell" sh tools/bench_sweep.sh`.
+- `locenc` failed because the sealed geoclip folder lacked
+  `coordinates_100K.csv`: `clipcl_model_load(GEOCLIP, dir)` resolves the
+  default gallery at load. Sealed folder now symlinks it too, and the
+  stage runs: **fresh 2000-point gallery in 0.229 s on the cpu profile
+  (165 GFLOP/s)**, model load 0.43 s.
+- **`image336` (StreetCLIP, 577 tokens) is the open bug.** On the `cpu`
+  profile it prints nothing and does not return (no output in 240 s,
+  killed): a hang, not an error — while `ctest` 12/12 passes on the same
+  machine, because `test_streetclip` runs there with `auto` = the dGPU.
+  The 577-token path is known good only on Iris Xe with NEO (this PC:
+  `ctest` 12/12, streetclip included). And the dgpu run of that same
+  stage, `--stage image336 --iters 1 --warmup 0 --profile dgpu`, is
+  where the server went down again (unreachable from the next command
+  on), so it is also the prime suspect for the two sweep crashes: check
+  `sudo journalctl -b -1 -k` and `dmesg -T | grep -i amdgpu` there for a
+  GPU fault. Reproduce with `./build/clipcl-bench --stage image336
+  --profile cpu --device haswell -v` (add `CLIPCL_PROFILE_KERNELS=1`)
+  and look at the 577-token flash-attention `cpu` variant, the unfold
+  and top-k dims at 336 px, and any host-side wait on an event that the
+  cpu kernel never signals. Nothing here touches the P6/P7 numbers, all
+  of which were taken on the iGPU.
+
+Still to do for P9:
+- Fix the 577-token `cpu` hang (above) and rerun both sweeps end to end;
+  the partial cpu TSV of the interrupted run is still at
+  `yann@10.42.0.89:~/clipcl_sweep_cpu.tsv`, the fixed harness makes the
+  `locenc` row good, so a rerun is the clean way.
+- The dgpu sweep (once the crash is explained) and, on any box, per-kernel
+  tables: `clipcl-bench --stage image224 --kernel-profile` — the
+  `CLIPCL_PROFILE_KERNELS=1` report is where the fused-epilogue and
+  resident-weight rules of §4 get checked against reality.
+- fp16 vs fp32 on each backend (the P8 API only halves the GEMM operand
+  B, so wall time should move little; verify, as hypersigma saw).
+- The §3 budget target — "well under a second per image at 900 GFLOP/s"
+  — is for **Iris Xe with NEO** and is still unmeasured: 10.42.0.89 has
+  no Intel GPU, and this PC is not to be used for GPU tests (the user's
+  instruction, 2026-12-22). So P9 needs another Intel-NEO machine, or
+  the user's go-ahead for this one. The CPU-only numbers are already in
+  hand and do not answer it.
+- Write `doc/performance.md` (the §3 target, the table, what the kernel
+  profile says, what did not meet the target and why — hypersigma's P10
+  section is the model) plus the raw TSV as `doc/bench_sweep_<date>.tsv`.
+
+Local: `ctest` 12/12 and the 13 pytest tests pass here; `tools/bench.c`
+and `tests/test_util.h` are clang-format clean (the pre-existing P1 test
+sources are still unformatted on purpose). No commits: the user commits.
+Next: **P9 Performance** (finish the sweeps, then `doc/performance.md`),
+then **P10**.
 
 ## 0. Scope
 

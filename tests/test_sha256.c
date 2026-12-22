@@ -61,8 +61,12 @@ int main(void)
 
     /* file helper: 56-byte vector written to disk */
     {
-        const char *path = "/tmp/opencode/clipcl_sha256_kat.txt";
-        FILE *f = fopen(path, "wb");
+        char path[256];
+        FILE *f;
+
+        if (!clipcl_test_tmp("sha256-kat.txt", path, sizeof path))
+            return 1;
+        f = fopen(path, "wb");
 
         CHECK(f != NULL);
         if (f) {
@@ -77,6 +81,7 @@ int main(void)
                    "6c1") == 0,
             "got %s", hex);
         CHECK(clipcl_sha256_file("/no/such/file", hex, err, sizeof err) == -1);
+        remove(path);
     }
 
     return clipcl_test_done("test_sha256");

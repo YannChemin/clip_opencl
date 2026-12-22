@@ -86,6 +86,12 @@ if(GDAL_FOUND)
   install(FILES doc/clipcl.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1 OPTIONAL)
 endif()
 
+# P9: the performance harness - public API only (like the command), and
+# not installed: it needs no GDAL, its photos are synthetic.
+add_executable(clipcl-bench tools/bench.c)
+target_link_libraries(clipcl-bench PRIVATE clipcl m)
+target_compile_options(clipcl-bench PRIVATE -Wall -Wextra)
+
 # Tests: each executable compiles the library sources it needs directly
 # (the shared library hides its internals). Weights live in $HOME/models
 # ($CLIPCL_MODELS_DIR overrides); tests skip with exit 77 when absent.

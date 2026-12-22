@@ -231,14 +231,17 @@ int main(void)
 
     /* --- The gallery cache round-trip (100 points). --- */
     {
-        const char *cache = "/tmp/opencode/clipcl_gallery_cache_test.bin";
+        char cache[256];
         struct npy_array c100;
         float *c = malloc(2 * 100 * sizeof(float));
         float *b1 = malloc((size_t)100 * CLIPCL_GEO_DIM * sizeof(float));
         float *b2 = malloc((size_t)100 * CLIPCL_GEO_DIM * sizeof(float));
         cl_mem g1, g2;
-        FILE *probe = fopen(cache, "wb");
+        FILE *probe;
 
+        if (!clipcl_test_tmp("gallery-cache.bin", cache, sizeof cache))
+            TEST_SKIP("no scratch path for the gallery cache");
+        probe = fopen(cache, "wb");
         if (probe)
             fclose(probe);
         remove(cache);

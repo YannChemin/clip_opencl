@@ -18,8 +18,11 @@
 
 #include "test_util.h"
 
-#define SRC "/tmp/opencode/clipcl_dl_src.bin"
-#define DST "/tmp/opencode/clipcl_dl_dir/dst.bin"
+/* Scratch files under $TMPDIR (or /tmp), named with the pid: the test
+ * runs on any machine and two runs never collide. Filled in main(). */
+static char src_path[512], dst_dir[512], dst_path[512];
+#define SRC src_path
+#define DST dst_path
 
 static long long fsize(const char *path)
 {
@@ -28,12 +31,29 @@ static long long fsize(const char *path)
     return stat(path, &st) == 0 ? (long long)st.st_size : -1;
 }
 
+/* size of DST plus a suffix (".corrupt", ".part", ...) */
+static long long fsize_dst(const char *suffix)
+{
+    char path[600];
+
+    snprintf(path, sizeof path, "%s%s", DST, suffix);
+    return fsize(path);
+}
+
+static void unlink_dst(const char *suffix)
+{
+    char path[600];
+
+    snprintf(path, sizeof path, "%s%s", DST, suffix);
+    unlink(path);
+}
+
 static void cleanup_dst(void)
 {
     unlink(DST);
-    unlink("/tmp/opencode/clipcl_dl_dir/dst.bin.part");
-    unlink("/tmp/opencode/clipcl_dl_dir/dst.bin.corrupt");
-    unlink("/tmp/opencode/clipcl_dl_dir/dst.bin.lock");
+    unlink_dst(".part");
+    unlink_dst(".corrupt");
+    unlink_dst(".lock");
 }
 
 static int confirm_yes(void *user, const char *path, long long bytes)
@@ -65,12 +85,18 @@ static void on_progress(void *user, double frac, const char *path)
 
 int main(void)
 {
-    char err[512], hex[65], url[512];
+    char err[512], hex[65], url[600], root[320];
     long long size;
     clipcl_fetch_opts opts;
 
-    mkdir("/tmp/opencode/clipcl_dl_dir", 0777); /* test 1 writes before
-                                                 * fetch() makes parents */
+    if (!clipcl_test_tmpdir("dl", root, sizeof root)) {
+        fprintf(stderr, "test_download: no scratch directory\n");
+        return 1;
+    }
+    snprintf(SRC, sizeof(SRC), "%s/src.bin", root);
+    snprintf(DST, sizeof(DST), "%s/dir/dst.bin", root);
+    snprintf(dst_dir, sizeof(dst_dir), "%s/dir", root);
+    mkdir(dst_dir, 0777); /* test 1 writes before fetch() makes parents */
 
     /* Source payload + its pinned hash. */
     {
@@ -160,7 +186,7 @@ int main(void)
               "expected refusal after corrupt file");
     unsetenv("CLIPCL_OFFLINE");
     CHECK(fsize(DST) < 0);
-    CHECK_MSG(fsize("/tmp/opencode/clipcl_dl_dir/dst.bin.corrupt") == size,
+    CHECK_MSG(fsize_dst(".corrupt") == size,
               "corrupt file was not kept aside");
 
     /* 6. Right size, wrong sha256: same treatment. */
@@ -182,9 +208,11 @@ int main(void)
               "expected refusal on sha256 mismatch");
     unsetenv("CLIPCL_OFFLINE");
     CHECK(fsize(DST) < 0);
-    CHECK(fsize("/tmp/opencode/clipcl_dl_dir/dst.bin.corrupt") == size);
+    CHECK(fsize_dst(".corrupt") == size);
 
     cleanup_dst();
     unlink(SRC);
+    rmdir(dst_dir);
+    rmdir(root);
     return clipcl_test_done("test_download");
 }

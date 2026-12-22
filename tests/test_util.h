@@ -4,10 +4,13 @@
 #ifndef CLIPCL_TEST_UTIL_H
 #define CLIPCL_TEST_UTIL_H
 
+#include <errno.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 static int clipcl_test_fails;
 
@@ -53,6 +56,39 @@ static inline int clipcl_test_done(const char *name)
     }
     printf("%s: OK\n", name);
     return 0;
+}
+
+/* A writable scratch path: $TMPDIR (or /tmp), the pid and the name, so a
+ * test runs on any machine and two runs never collide. NULL when the
+ * name does not fit. */
+static inline const char *clipcl_test_tmp(const char *name, char *buf,
+                                          size_t sz)
+{
+    const char *root = getenv("TMPDIR");
+    int n;
+
+    if (!root || !*root)
+        root = "/tmp";
+    n = snprintf(buf, sz, "%s/clipcl-test-%ld-%s", root, (long)getpid(), name);
+    return (n >= 0 && (size_t)n < sz) ? buf : NULL;
+}
+
+/* A writable scratch directory under $TMPDIR (or /tmp), named with the
+ * pid and created (0700). NULL when it cannot be made. */
+static inline const char *clipcl_test_tmpdir(const char *name, char *buf,
+                                             size_t sz)
+{
+    const char *root = getenv("TMPDIR");
+    int n;
+
+    if (!root || !*root)
+        root = "/tmp";
+    n = snprintf(buf, sz, "%s/clipcl-test-%ld-%s", root, (long)getpid(), name);
+    if (n < 0 || (size_t)n >= sz)
+        return NULL;
+    if (mkdir(buf, 0700) != 0 && errno != EEXIST)
+        return NULL;
+    return buf;
 }
 
 /* Models root: $CLIPCL_MODELS_DIR when set, else $HOME/models. */
