@@ -1,0 +1,171 @@
+.\" SPDX-License-Identifier: Unlicense
+.TH LIBCLIPCL 3 "December 2026" "clipcl 0.1.0" "Library Functions"
+.SH NAME
+libclipcl \- CLIP ViT-L/14, GeoCLIP and StreetCLIP on OpenCL devices
+.SH SYNOPSIS
+.nf
+.B #include <clipcl.h>
+.PP
+.B clipcl_ctx *clipcl_ctx_create(const clipcl_ctx_options *o, char *err, size_t errsz);
+.B clipcl_model *clipcl_model_load(clipcl_ctx *ctx, clipcl_model_kind kind,
+.B "                                const char *dir, char *err, size_t errsz);
+.B int clipcl_models_fetch(clipcl_ctx *ctx, clipcl_model_kind kind, const char *root,
+.B "                        const clipcl_fetch_options *o, char *err, size_t errsz);
+.B int clipcl_image_embed(clipcl_model *m, const unsigned char *rgb,
+.B "                       int width, int height, int channels, int stride,
+.B "                       float *out, char *err, size_t errsz);
+.B int clipcl_text_embed(clipcl_model *m, const char *const *texts, int n,
+.B "                      float *out, char *err, size_t errsz);
+.B int clipcl_rank(clipcl_model *m, const unsigned char *rgb,
+.B "                int width, int height, int channels, int stride,
+.B "                const char *const *labels, int n, int *out_order,
+.B "                float *out_probs, char *err, size_t errsz);
+.B int clipcl_gallery_build(clipcl_model *m, const char *csv, char *err, size_t errsz);
+.B int clipcl_geolocate(clipcl_model *m, const unsigned char *rgb,
+.B "                     int width, int height, int channels, int stride,
+.B "                     int top_k, clipcl_geo_pred *out, char *err, size_t errsz);
+.PP
+Compile and link with \fIpkg-config --cflags --libs clipcl\fR, or in CMake
+with \fBfind_package(clipcl)\fR and the target \fBclipcl::clipcl\fR.
+.fi
+.SH DESCRIPTION
+.B libclipcl
+runs three CLIP (ViT-L/14) models on any OpenCL 1.2 device, reading the
+published weights:
+.BR CLIPCL_CLIP_L14 (openai/clip-vit-large-patch14,
+224\ px),
+.B CLIPCL_STREETCLIP
+(geolocal/StreetCLIP, 336\ px, CC-BY-NC-4.0: optional, never required)
+and
+.B CLIPCL_GEOCLIP
+(the CLIP image embedding through three heads, scored against a gallery
+of GPS points). The library is decoder-free: images are plain photographs
+the caller has decoded to HWC 8-bit.
+.PP
+The context options select the device, the profile
+.RB ( cpu ,
+.BR igpu ,
+.BR dgpu ,
+.B egpu
+or automatic), FP16 weight storage, and the
+.I progress
+and
+.I log
+callbacks. Functions that can fail take a buffer
+.I err
+of
+.I errsz
+bytes for the message and return NULL or a negative
+.BR clipcl_status
+.RB ( CLIPCL_ERR_ARG ,
+.BR CLIPCL_ERR_IO ,
+.BR CLIPCL_ERR_FORMAT ,
+.BR CLIPCL_ERR_OOM ,
+.BR CLIPCL_ERR_BACKEND ,
+.BR CLIPCL_ERR_UNSUPPORTED );
+the library never exits the process and keeps no global state, so several
+threads may each run their own context.
+.PP
+.BR clipcl_models_fetch ()
+downloads the files of a kind that are missing under the models root
+.RB ( $CLIPCL_MODELS
+or
+.BR $HOME/models ),
+verified against the pinned size and SHA-256 and resumable;
+.I o\->confirm
+asks before a big download and
+.I o\->offline
+forbids the network. The model folders and their presence are
+.BR clipcl_model_dir ()
+and
+.BR clipcl_models_present ().
+.PP
+.BR clipcl_image_embed ()
+and
+.BR clipcl_text_embed ()
+write 768 L2-normalised floats per image and per
+.I n
+texts; texts take the CLIP BPE (lower-case cleaning, at most 75 tokens).
+.BR clipcl_rank ()
+ranks 1 to 64 labels for one photo:
+.I out_order
+holds the label indices by descending probability (ties in ascending
+index order) and
+.I out_probs
+the probability of
+.IR out_order [ j ]
+(all summing to 1). Images are HWC with
+.I channels
+3 or 4 (an alpha is dropped like PIL's
+.BR convert("RGB") )
+and a
+.I stride
+that may pad the rows; padded bytes are copied, not interpreted. The text
+side and
+.BR clipcl_rank ()
+are not available on GeoCLIP
+.RB ( CLIPCL_ERR_UNSUPPORTED ).
+.PP
+.BR clipcl_gallery_build ()
+encodes a
+.RB "LAT,LON"
+CSV
+.RI ( csv
+NULL: the model's
+.BR coordinates_100K.csv )
+and caches it on disk next to the weights, keyed by the hashes of the
+location-encoder weights and of the CSV.
+.BR clipcl_geolocate ()
+scores one photo against that gallery and writes the
+.I top_k
+best
+.B clipcl_geo_pred
+triples (latitude, longitude, softmax probability over the whole
+gallery), most probable first.
+.PP
+.BR clipcl_abi_version ()
+returns the binary interface version
+.RB ( CLIPCL_ABI_VERSION ,
+equal to the library SOVERSION); a program should check it at startup,
+as the Python module does at import. The header documents every
+function and structure.
+.SH EXAMPLE
+.nf
+#include <stdio.h>
+#include <clipcl.h>
+
+int main(void)
+{
+    clipcl_ctx_options o;
+    char err[512];
+
+    clipcl_ctx_options_default(&o);
+    o.profile = CLIPCL_PROFILE_AUTO;
+    clipcl_ctx *ctx = clipcl_ctx_create(&o, err, sizeof err);
+    if (!ctx) {
+        fprintf(stderr, "%s\\n", err);
+        return 1;
+    }
+    clipcl_model *m = clipcl_model_load(ctx, CLIPCL_GEOCLIP, NULL,
+                                        err, sizeof err);
+    clipcl_geo_pred top[5];
+
+    if (m && clipcl_geolocate(m, pixels, width, height, 3, width * 3,
+                              5, top, err, sizeof err) == CLIPCL_OK)
+        printf("%.5f %.5f %.4f\\n", top[0].lat, top[0].lon,
+               (double)top[0].prob);
+    else
+        fprintf(stderr, "%s\\n", err);
+    clipcl_model_free(m);
+    clipcl_ctx_destroy(ctx);
+    return 0;
+}
+.fi
+.SH "SEE ALSO"
+.BR clipcl (1),
+the Python module
+.BR clipcl
+(pyproject under
+.IR python/ ),
+and the repository README for the validation against the reference
+implementations.

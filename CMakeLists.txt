@@ -16,6 +16,14 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 find_package(CURL REQUIRED)
 find_package(OpenCL REQUIRED)
 
+# GDAL is a command/test-side dependency only: the library stays
+# decoder-free (TODO §5). Without it the clipcl command and the
+# photo-based tests are not built.
+find_package(PkgConfig QUIET)
+if(PKG_CONFIG_FOUND)
+  pkg_check_modules(GDAL QUIET gdal)
+endif()
+
 add_custom_command(
   OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/kernels_cl.h
   COMMAND ${CMAKE_COMMAND} -DIN=${CMAKE_CURRENT_SOURCE_DIR}/src/kernels.cl
@@ -27,7 +35,8 @@ add_custom_command(
 add_library(clipcl SHARED
   src/api.c src/compat.c src/download.c src/geoclip.c src/ocl_backend.c
   src/ops.c src/preprocess.c src/pth_loader.c src/registry.c
-  src/safetensors.c src/sha256.c src/text.c src/tokenizer.c src/vision.c
+  src/safetensors.c src/sha256.c src/streetclip.c src/text.c
+  src/tokenizer.c src/vision.c src/wsrc.c
   ${CMAKE_CURRENT_BINARY_DIR}/kernels_cl.h)
 target_include_directories(clipcl
   PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -41,11 +50,16 @@ set_target_properties(clipcl PROPERTIES
   VERSION ${PROJECT_VERSION} SOVERSION ${SOVERSION}
   C_VISIBILITY_PRESET hidden)
 
-add_executable(clipcl-cli cli/clipcl.c)
-target_link_libraries(clipcl-cli PRIVATE clipcl)
-target_compile_definitions(clipcl-cli PRIVATE _GNU_SOURCE)
-target_compile_options(clipcl-cli PRIVATE -Wall -Wextra -Wno-unused-parameter)
-set_target_properties(clipcl-cli PROPERTIES OUTPUT_NAME clipcl)
+# The command needs GDAL (it decodes photos; the library does not).
+if(GDAL_FOUND)
+  add_executable(clipcl-cli cli/clipcl.c)
+  target_link_libraries(clipcl-cli PRIVATE clipcl ${GDAL_LIBRARIES})
+  target_include_directories(clipcl-cli PRIVATE ${GDAL_INCLUDE_DIRS})
+  target_compile_definitions(clipcl-cli PRIVATE _GNU_SOURCE)
+  target_compile_options(clipcl-cli PRIVATE -Wall -Wextra
+                         -Wno-unused-parameter -Wno-sign-compare)
+  set_target_properties(clipcl-cli PROPERTIES OUTPUT_NAME clipcl)
+endif()
 
 configure_file(clipcl.pc.in clipcl.pc @ONLY)
 
@@ -63,10 +77,14 @@ write_basic_package_version_file(
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/clipcl-config.cmake
               ${CMAKE_CURRENT_BINARY_DIR}/clipclConfigVersion.cmake
         DESTINATION ${CLIPCL_CMAKEDIR})
-install(TARGETS clipcl-cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES include/clipcl.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/clipcl.pc
         DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
+install(FILES doc/libclipcl.3 DESTINATION ${CMAKE_INSTALL_MANDIR}/man3)
+if(GDAL_FOUND)
+  install(TARGETS clipcl-cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+  install(FILES doc/clipcl.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1 OPTIONAL)
+endif()
 
 # Tests: each executable compiles the library sources it needs directly
 # (the shared library hides its internals). Weights live in $HOME/models
@@ -104,10 +122,6 @@ clipcl_add_test(test_kernels tests/test_kernels.c src/compat.c
 # golden photos are decoded with GDAL — a command/test-side dependency
 # only (TODO §5 keeps the library decoder-free); without GDAL the test
 # is not built, the synthetic references need nothing.
-find_package(PkgConfig QUIET)
-if(PKG_CONFIG_FOUND)
-  pkg_check_modules(GDAL QUIET gdal)
-endif()
 if(GDAL_FOUND)
   clipcl_add_test(test_preprocess tests/test_preprocess.c src/preprocess.c)
   target_include_directories(test_preprocess PRIVATE ${GDAL_INCLUDE_DIRS})
@@ -122,7 +136,8 @@ endif()
 # fp32 and fp16 weights. Skips (exit 77) without the weights.
 clipcl_add_test(test_vision tests/test_vision.c src/vision.c src/compat.c
                 src/ocl_backend.c src/ops.c src/pth_loader.c
-                src/safetensors.c ${CMAKE_CURRENT_BINARY_DIR}/kernels_cl.h)
+                src/safetensors.c src/wsrc.c
+                ${CMAKE_CURRENT_BINARY_DIR}/kernels_cl.h)
 target_compile_definitions(test_vision PRIVATE
   CLIPCL_SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
@@ -131,7 +146,8 @@ target_compile_definitions(test_vision PRIVATE
 # dumps, fp32 and fp16 weights. Skips (exit 77) without the weights.
 clipcl_add_test(test_text tests/test_text.c src/text.c src/tokenizer.c
                 src/compat.c src/ocl_backend.c src/ops.c src/pth_loader.c
-                src/safetensors.c ${CMAKE_CURRENT_BINARY_DIR}/kernels_cl.h)
+                src/safetensors.c src/wsrc.c
+                ${CMAKE_CURRENT_BINARY_DIR}/kernels_cl.h)
 target_compile_definitions(test_text PRIVATE
   CLIPCL_SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
@@ -143,3 +159,39 @@ clipcl_add_test(test_geoclip tests/test_geoclip.c src/geoclip.c src/compat.c
                 ${CMAKE_CURRENT_BINARY_DIR}/kernels_cl.h)
 target_compile_definitions(test_geoclip PRIVATE
   CLIPCL_SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+
+# P7: StreetCLIP (optional, CC-BY-NC-4.0): the 336 vision tower, the
+# text tower and the zero-shot rank against the goldens, fp32 and
+# fp16 weights. The photos are decoded with GDAL (test-side only).
+# Skips (exit 77) without the weights or the goldens.
+if(GDAL_FOUND)
+  clipcl_add_test(test_streetclip tests/test_streetclip.c src/streetclip.c
+                  src/vision.c src/text.c src/tokenizer.c src/preprocess.c
+                  src/wsrc.c src/safetensors.c src/compat.c
+                  src/ocl_backend.c src/ops.c src/pth_loader.c
+                  ${CMAKE_CURRENT_BINARY_DIR}/kernels_cl.h)
+  target_include_directories(test_streetclip PRIVATE ${GDAL_INCLUDE_DIRS})
+  target_link_libraries(test_streetclip PRIVATE ${GDAL_LIBRARIES})
+  target_compile_definitions(test_streetclip PRIVATE
+    CLIPCL_SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+else()
+  message(STATUS "GDAL not found: test_streetclip disabled")
+endif()
+
+# P8: the public API — the one test that links libclipcl as a library
+# (the others compile the internals) and exercises the whole public
+# surface of include/clipcl.h. Photos are decoded with GDAL (test-side
+# only); without GDAL the test is not built.
+if(GDAL_FOUND)
+  add_executable(test_api tests/test_api.c)
+  target_link_libraries(test_api PRIVATE clipcl ${GDAL_LIBRARIES} m)
+  target_include_directories(test_api PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests ${GDAL_INCLUDE_DIRS})
+  target_compile_options(test_api PRIVATE -O2 -Wall -Wextra
+                          -Wno-unused-parameter -Wno-sign-compare)
+  target_compile_definitions(test_api PRIVATE
+    CLIPCL_SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  add_test(NAME test_api COMMAND test_api)
+else()
+  message(STATUS "GDAL not found: test_api disabled")
+endif()

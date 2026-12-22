@@ -29,7 +29,7 @@
 #include <string.h>
 
 #include "compat.h"
-#include "safetensors.h"
+#include "wsrc.h"
 
 struct vision_block {
     cl_mem ln1_g, ln1_b, ln2_g, ln2_b;
@@ -59,48 +59,47 @@ struct clipcl_vision {
     cl_mem embed_dev; /* (768) */
 };
 
-/* One tensor of the safetensors file into a device buffer: want is the
+/* One tensor of the weight file into a device buffer: want is the
  * element count the architecture fixes; weight != 0 uploads through
  * ocl_upload_weight (half with precision=fp16, GEMM operand B only). */
-static int load_one(struct clipcl_vision *v, struct st_file *sf,
+static int load_one(struct clipcl_vision *v, struct clipcl_wsrc *w,
                     const char *name, long want, int weight, cl_mem *out,
                     char *err, size_t errsz)
 {
-    const struct st_tensor *t = st_find(sf, name);
+    const void *t = clipcl_wsrc_find(w, name);
     float *h;
-    long n = 1;
-    int d;
+    long n;
 
     *out = NULL;
     if (!t) {
         snprintf(err, errsz, "vision: tensor <%s> not found", name);
         return -1;
     }
-    for (d = 0; d < t->ndim; d++)
-        n *= t->shape[d];
+    n = clipcl_wsrc_numel(w, t);
     if (n != want) {
         snprintf(err, errsz, "vision: <%s> has %ld elements, expected %ld",
                  name, n, want);
         return -1;
     }
-    h = st_read_f32(sf, t);
+    h = clipcl_wsrc_read_f32(w, t);
     *out = weight ? ocl_upload_weight(v->ocl, h, (size_t)n, name)
                   : ocl_upload(v->ocl, h, (size_t)n * sizeof(float), name);
     G_free(h);
     return 0;
 }
 
-struct clipcl_vision *clipcl_vision_load(struct ops *o, const char *st_path,
-                                         int size, char *err, size_t errsz)
+struct clipcl_vision *clipcl_vision_load(struct ops *o,
+                                         const char *weights_path, int size,
+                                         char *err, size_t errsz)
 {
 #define W CLIPCL_VISION_WIDTH
 #define MLP CLIPCL_VISION_MLP
     struct clipcl_vision *v;
-    struct st_file sf;
+    struct clipcl_wsrc *w;
     char nm[160];
     int i;
 
-    if (!o || !st_path) {
+    if (!o || !weights_path) {
         snprintf(err, errsz, "vision: null ops or path");
         return NULL;
     }
@@ -109,7 +108,8 @@ struct clipcl_vision *clipcl_vision_load(struct ops *o, const char *st_path,
                  size, CLIPCL_VISION_PATCH);
         return NULL;
     }
-    if (st_open(&sf, st_path, err, errsz) != 0)
+    w = clipcl_wsrc_open(weights_path, err, errsz);
+    if (!w)
         return NULL;
 
     v = G_calloc(1, sizeof(*v));
@@ -119,30 +119,30 @@ struct clipcl_vision *clipcl_vision_load(struct ops *o, const char *st_path,
     v->L = (size / CLIPCL_VISION_PATCH) * (size / CLIPCL_VISION_PATCH);
     v->NT = v->L + 1;
 
-    if (load_one(v, &sf, "vision_model.embeddings.class_embedding", W, 0,
+    if (load_one(v, w, "vision_model.embeddings.class_embedding", W, 0,
                  &v->class_emb, err, errsz))
         goto fail;
-    if (load_one(v, &sf, "vision_model.embeddings.patch_embedding.weight",
+    if (load_one(v, w, "vision_model.embeddings.patch_embedding.weight",
                  (long)W * 3 * CLIPCL_VISION_PATCH * CLIPCL_VISION_PATCH, 0,
                  &v->patch_wt, err, errsz))
         goto fail;
-    if (load_one(v, &sf, "vision_model.embeddings.position_embedding.weight",
+    if (load_one(v, w, "vision_model.embeddings.position_embedding.weight",
                  (long)v->NT * W, 0, &v->pos_wt, err, errsz))
         goto fail;
-    if (load_one(v, &sf, "vision_model.pre_layrnorm.weight", W, 0, &v->pre_g,
-                 err, errsz))
-        goto fail;
-    if (load_one(v, &sf, "vision_model.pre_layrnorm.bias", W, 0, &v->pre_b, err,
+    if (load_one(v, w, "vision_model.pre_layrnorm.weight", W, 0, &v->pre_g, err,
                  errsz))
         goto fail;
-    if (load_one(v, &sf, "vision_model.post_layernorm.weight", W, 0, &v->post_g,
+    if (load_one(v, w, "vision_model.pre_layrnorm.bias", W, 0, &v->pre_b, err,
+                 errsz))
+        goto fail;
+    if (load_one(v, w, "vision_model.post_layernorm.weight", W, 0, &v->post_g,
                  err, errsz))
         goto fail;
-    if (load_one(v, &sf, "vision_model.post_layernorm.bias", W, 0, &v->post_b,
+    if (load_one(v, w, "vision_model.post_layernorm.bias", W, 0, &v->post_b,
                  err, errsz))
         goto fail;
-    if (load_one(v, &sf, "visual_projection.weight",
-                 (long)CLIPCL_VISION_PROJ * W, 1, &v->proj_wt, err, errsz))
+    if (load_one(v, w, "visual_projection.weight", (long)CLIPCL_VISION_PROJ * W,
+                 1, &v->proj_wt, err, errsz))
         goto fail;
 
     for (i = 0; i < CLIPCL_VISION_BLOCKS; i++) {
@@ -153,7 +153,7 @@ struct clipcl_vision *clipcl_vision_load(struct ops *o, const char *st_path,
 #define LOADB(fld, suf, want, wt)                                              \
     do {                                                                       \
         snprintf(nm, sizeof(nm), "%s" suf, pfx);                               \
-        if (load_one(v, &sf, nm, want, wt, &b->fld, err, errsz))               \
+        if (load_one(v, w, nm, want, wt, &b->fld, err, errsz))                 \
             goto fail;                                                         \
     } while (0)
         LOADB(ln1_g, "layer_norm1.weight", W, 0);
@@ -189,11 +189,11 @@ struct clipcl_vision *clipcl_vision_load(struct ops *o, const char *st_path,
                      "vision mlp intermediate");
     v->embed_dev = ocl_alloc(v->ocl, CLIPCL_VISION_PROJ * sizeof(float),
                              "vision embedding");
-    st_close(&sf);
+    clipcl_wsrc_close(w);
     return v;
 
 fail:
-    st_close(&sf);
+    clipcl_wsrc_close(w);
     clipcl_vision_free(v);
     return NULL;
 #undef W

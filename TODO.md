@@ -67,7 +67,58 @@ embeddings relative L2 ≤ 1e-4; gallery cache write/read-back identical;
 full 100 000-point gallery with top-5 indices identical in order and
 max |dp| 6.5e-5 (tolerance 1e-3); fp16 image-head cosine 1.000000;
 mutation (capsule sum → overwrite) caught at every level; the whole
-test ~3 s — `ctest` 10/10). Next: **P7 StreetCLIP**.
+test ~3 s — `ctest` 10/10).
+
+**P7 StreetCLIP done** (2026-12-21): the new `wsrc` weight source
+opens safetensors or torch zip by magic, so the P4/P5 towers load
+StreetCLIP's `pytorch_model.bin` unchanged (same 592 HF CLIPModel
+names as openai/clip-vit-large-patch14); `src/streetclip.c` composes
+vision@336 (577 tokens), text, the BPE tokenizer and `logit_scale`
+into the zero-shot rank (both embeddings L2-normalised,
+`exp(logit_scale)` as the GEMM alpha, softmax + sort on the host in
+double). Against the goldens of `tests/ref/make_streetclip_reference.py`
+(pure torch; the card's two photos, widget labels verbatim): 336
+preprocessing bit-exact through GDAL decode; vision blocks 0/11/23
+relative L2 ≤ 1e-4; image and text embedding cosine 1.000000; label
+ids exact; rank order identical on both photos, max |dp| 1.8e-6
+(tolerance 1e-3); fp16: cosine 1.000000, rank order identical;
+mutations (sort direction flipped, `exp(logit_scale)` dropped) caught;
+test ~12 s — `ctest` 11/11. Licence CC-BY-NC-4.0 confirmed on the
+card; stays optional (the test skips 77 without the weights).
+
+**P8 Interfaces done** (2026-12-22): `include/clipcl.h` is the contract
+— version pair and `CLIPCL_ABI_VERSION 0`, the status enum (`CLIPCL_OK`
+… `CLIPCL_ERR_UNSUPPORTED`), the kinds `CLIPCL_CLIP_L14`,
+`CLIPCL_STREETCLIP`, `CLIPCL_GEOCLIP`, context options (device,
+profile, precision, verbose, progress and log callbacks), no global
+state, `-fvisibility=hidden`. `src/api.c` implements the surface:
+`clipcl_model_load` (dir NULL resolves the kind's folder under
+`$CLIPCL_MODELS` or `$HOME/models`), `clipcl_image_embed` (HWC uint8,
+RGB or RGBA, padded strides), `clipcl_text_embed`, `clipcl_rank`
+(rank-aligned probabilities), `clipcl_gallery_build` (custom
+"LAT,LON" CSVs through the disk cache) and
+`clipcl_geolocate(model, …, top_k, out)`; `clipcl_models_fetch` wraps
+the P1 downloader (confirm gate on the big files, offline honoured);
+StreetCLIP gained the size-parameterised `clipcl_rank_model_load`
+seam. `cli/clipcl.c`: `geolocate|rank|embed|info|fetch|selftest` with
+`--json` (one full object per photo), `--profile`/`--precision`/
+`--gallery`/`--top-k`/`--no-download`/`--yes`, GDAL decoding
+command-side (the library stays decoder-free), MetaMonitor slot
+`clipcl-<command>-<pid>`. `python/`: the `clipcl` module — ctypes
+over the header, ABI check at import, numpy in and out: `Context`,
+`Model`, `image_embed`, `text_embed`, `rank(img, labels)`,
+`geolocate(img, top_k) -> [(lat, lon, p)]`, `gallery()`,
+`fetch()`/`models_present()`/`list_devices()`; `pyproject.toml` and
+13 pytest tests against the same goldens (all pass, streetclip and
+photo sections skip when absent). `clipcl.pc`, `clipcl-config.cmake`
+(target `clipcl::clipcl`), `doc/clipcl.1` and `doc/libclipcl.3`; the
+install (bin, lib, header, .pc, cmake package, man pages) was
+verified against a staging prefix with both a pkg-config and a
+`find_package` consumer. `test_api` links the shared library and
+checks the goldens end-to-end, the error matrix, fp16, RGBA and
+padded-stride images, and the gallery cache round-trip in a hermetic
+symlinked model dir — `ctest` 12/12.
+Next: **P9 Performance**.
 
 ## 0. Scope
 
@@ -111,7 +162,7 @@ installs or downloads anything for it.
 | GPS gallery | `geoclip/model/gps_gallery/coordinates_100K.csv` | `LAT,LON`, 100 000 rows |
 | CLIP ViT-L/14 | `~/dev/clip-vit-large-patch14` (`model.safetensors` 1.7 GB, `vocab.json`, `merges.txt`, `preprocessor_config.json`) | openai/clip-vit-large-patch14, MIT; link or copy into `~/models/geoclip/clip-vit-large-patch14` |
 | Text-encoder-only file | `~/models/geoclip/ViT-L-14-GmP-ft-TE-only-HF-format.safetensors` | no vision tower: **not usable** for GeoCLIP; report and ignore |
-| StreetCLIP | HF `geolocal/StreetCLIP` (ViT-L/14-336, 1.7 GB) | not downloaded; licence *to verify* on the card (believed CC-BY-NC-4.0) before fetching |
+| StreetCLIP | `~/models/streetclip/` (`pytorch_model.bin` 1.7 GB, `vocab.json`, `merges.txt`, `preprocessor_config.json`, the card's two photos) | HF `geolocal/StreetCLIP`, downloaded 2026-12-21; licence CC-BY-NC-4.0 confirmed on the card — optional, never required |
 | Current geovision clients | `~/dev/MCP_geovision/src/geovision/models.py` `geoclip_predict`, `streetclip_rank` | PyTorch + transformers; gallery features cached per process |
 | ViT-L/14 kernels to reuse | `~/dev/i.coregistration.opencl/roma.c` (DINOv2 ViT-L/14: same width 1024, 24 blocks, 16 heads, patch 14), `~/dev/i.sam3.opencl` (`gemm_big`), `~/dev/i.dofa.opencl` (ViT) | Section 9 |
 | BPE tokenizer to reuse | `~/dev/sam3_opencl/src/tokenizer.c` (CLIP's `bpe_simple_vocab_16e6.txt.gz`, installed by `libsam3cl0` in `/usr/share/sam3cl/`) | context 32 there, 77 here |
@@ -189,7 +240,8 @@ the first fetch (`--no-download`, `CLIPCL_OFFLINE=1`); no git commits.
   transformers; golden dumps on `geoclip/images/Kauai.png` and three
   photos from `~/RSDATA`: preprocessed tensor, every vision block, image
   and text embeddings, GeoCLIP location features for 1 000 gallery
-  points, top-5 GPS; StreetCLIP only after its licence check and download.
+  points, top-5 GPS; StreetCLIP's goldens came with P7 (licence
+  checked, weights on disk).
 - **P1 Weights:** safetensors reader (CLIP, StreetCLIP), torch zip reader
   (GeoCLIP heads, from `pth_loader.c`), conversion to fp16 on load;
   first-run fetch with `.part`, resume, sha256, sizes printed.
@@ -237,8 +289,10 @@ criteria.
 
 ## 7. Open questions & risks
 
-1. StreetCLIP licence (believed non-commercial): check the card, ask
-   before the 1.7 GB download; keep it optional.
+1. ~~StreetCLIP licence~~ **resolved** (2026-12-21): the card confirms
+   CC-BY-NC-4.0 (non-commercial); the weights are on disk and stay
+   optional — nothing in the library requires them and test_streetclip
+   skips (77) without.
 2. PIL bicubic parity: small resize differences shift the embedding;
    test against PIL, not against a textbook bicubic.
 3. Non-ASCII labels: sam3cl's tokenizer refuses them; implement the

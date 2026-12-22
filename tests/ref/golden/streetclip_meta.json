@@ -1,0 +1,27 @@
+{
+  "logit_scale": 4.605168342590332,
+  "size": 336,
+  "labels": {
+    "nagasaki": [
+      "China",
+      "South Korea",
+      "Japan",
+      "Phillipines",
+      "Taiwan",
+      "Vietnam",
+      "Cambodia"
+    ],
+    "sanfrancisco": [
+      "San Jose",
+      "San Diego",
+      "Los Angeles",
+      "Las Vegas",
+      "San Francisco",
+      "Seattle"
+    ]
+  },
+  "images": [
+    "nagasaki",
+    "sanfrancisco"
+  ]
+}

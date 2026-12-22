@@ -29,7 +29,7 @@
 #include <string.h>
 
 #include "compat.h"
-#include "safetensors.h"
+#include "wsrc.h"
 
 struct text_block {
     cl_mem ln1_g, ln1_b, ln2_g, ln2_b;
@@ -54,71 +54,71 @@ struct clipcl_text {
     cl_mem embed_dev; /* (768) */
 };
 
-/* One tensor of the safetensors file into a device buffer: want is the
+/* One tensor of the weight file into a device buffer: want is the
  * element count the architecture fixes; weight != 0 uploads through
  * ocl_upload_weight (half with precision=fp16, GEMM operand B only). */
-static int load_one(struct clipcl_text *t, struct st_file *sf, const char *name,
-                    long want, int weight, cl_mem *out, char *err, size_t errsz)
+static int load_one(struct clipcl_text *t, struct clipcl_wsrc *w,
+                    const char *name, long want, int weight, cl_mem *out,
+                    char *err, size_t errsz)
 {
-    const struct st_tensor *ten = st_find(sf, name);
+    const void *ten = clipcl_wsrc_find(w, name);
     float *h;
-    long n = 1;
-    int d;
+    long n;
 
     *out = NULL;
     if (!ten) {
         snprintf(err, errsz, "text: tensor <%s> not found", name);
         return -1;
     }
-    for (d = 0; d < ten->ndim; d++)
-        n *= ten->shape[d];
+    n = clipcl_wsrc_numel(w, ten);
     if (n != want) {
         snprintf(err, errsz, "text: <%s> has %ld elements, expected %ld", name,
                  n, want);
         return -1;
     }
-    h = st_read_f32(sf, ten);
+    h = clipcl_wsrc_read_f32(w, ten);
     *out = weight ? ocl_upload_weight(t->ocl, h, (size_t)n, name)
                   : ocl_upload(t->ocl, h, (size_t)n * sizeof(float), name);
     G_free(h);
     return 0;
 }
 
-struct clipcl_text *clipcl_text_load(struct ops *o, const char *st_path,
+struct clipcl_text *clipcl_text_load(struct ops *o, const char *weights_path,
                                      char *err, size_t errsz)
 {
 #define W CLIPCL_TEXT_WIDTH
 #define MLP CLIPCL_TEXT_MLP
 #define CTX CLIPCL_TEXT_CONTEXT
     struct clipcl_text *t;
-    struct st_file sf;
+    struct clipcl_wsrc *w;
     char nm[160];
     int i;
 
-    if (!o || !st_path) {
+    if (!o || !weights_path) {
         snprintf(err, errsz, "text: null ops or path");
         return NULL;
     }
-    if (st_open(&sf, st_path, err, errsz) != 0)
+    w = clipcl_wsrc_open(weights_path, err, errsz);
+    if (!w)
         return NULL;
 
     t = G_calloc(1, sizeof(*t));
     t->ops = o;
     t->ocl = o->ocl;
 
-    if (load_one(t, &sf, "text_model.embeddings.token_embedding.weight",
+    if (load_one(t, w, "text_model.embeddings.token_embedding.weight",
                  (long)CLIPCL_TEXT_VOCAB * W, 0, &t->tok_wt, err, errsz))
         goto fail;
-    if (load_one(t, &sf, "text_model.embeddings.position_embedding.weight",
+    if (load_one(t, w, "text_model.embeddings.position_embedding.weight",
                  (long)CTX * W, 0, &t->pos_wt, err, errsz))
         goto fail;
-    if (load_one(t, &sf, "text_model.final_layer_norm.weight", W, 0,
-                 &t->final_g, err, errsz))
-        goto fail;
-    if (load_one(t, &sf, "text_model.final_layer_norm.bias", W, 0, &t->final_b,
+    if (load_one(t, w, "text_model.final_layer_norm.weight", W, 0, &t->final_g,
                  err, errsz))
         goto fail;
-    if (load_one(t, &sf, "text_projection.weight", (long)W * W, 1, &t->proj_wt,
+    if (load_one(t, w, "text_model.final_layer_norm.bias", W, 0, &t->final_b,
+                 err, errsz))
+        goto fail;
+    if (load_one(t, w, "text_projection.weight", (long)W * W, 1, &t->proj_wt,
                  err, errsz))
         goto fail;
 
@@ -130,7 +130,7 @@ struct clipcl_text *clipcl_text_load(struct ops *o, const char *st_path,
 #define LOADB(fld, suf, want, wt)                                              \
     do {                                                                       \
         snprintf(nm, sizeof(nm), "%s" suf, pfx);                               \
-        if (load_one(t, &sf, nm, want, wt, &b->fld, err, errsz))               \
+        if (load_one(t, w, nm, want, wt, &b->fld, err, errsz))                 \
             goto fail;                                                         \
     } while (0)
         LOADB(ln1_g, "layer_norm1.weight", W, 0);
@@ -161,11 +161,11 @@ struct clipcl_text *clipcl_text_load(struct ops *o, const char *st_path,
     t->h = ocl_alloc(t->ocl, (size_t)CTX * MLP * sizeof(float),
                      "text mlp intermediate");
     t->embed_dev = ocl_alloc(t->ocl, W * sizeof(float), "text embedding");
-    st_close(&sf);
+    clipcl_wsrc_close(w);
     return t;
 
 fail:
-    st_close(&sf);
+    clipcl_wsrc_close(w);
     clipcl_text_free(t);
     return NULL;
 #undef W

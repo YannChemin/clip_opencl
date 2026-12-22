@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Unlicense
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "clipcl"
+version = "0.1.0"
+description = "CLIP, GeoCLIP and StreetCLIP on OpenCL through libclipcl, without PyTorch"
+readme = "README.md"
+requires-python = ">=3.9"
+license = "Unlicense"
+authors = [{ name = "Yann Chemin" }]
+dependencies = ["numpy"]
+
+[project.urls]
+Homepage = "https://github.com/YannChemin/clip_opencl"
+
+[tool.setuptools]
+packages = ["clipcl"]

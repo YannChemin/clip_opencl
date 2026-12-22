@@ -23,8 +23,10 @@
  * buffers live on the device of the ops given at load. */
 struct clipcl_vision;
 
-/* Load every vision_model tensor of the CLIP safetensors file at
- * st_path and allocate the scratch buffers for an input of size x size
+/* Load every vision_model tensor of the CLIP weight file at
+ * weights_path (safetensors or torch zip; StreetCLIP's
+ * pytorch_model.bin holds the same names) and allocate the scratch
+ * buffers for an input of size x size
  * (224 or 336; a multiple of CLIPCL_VISION_PATCH). Linear weights are
  * uploaded through ocl_upload_weight (half when the backend runs
  * precision=fp16); everything the non-GEMM kernels read (layer-norm
@@ -33,8 +35,9 @@ struct clipcl_vision;
  *
  * Returns the tower, or NULL with err set when the file cannot be
  * opened or a tensor is missing or has the wrong element count. */
-struct clipcl_vision *clipcl_vision_load(struct ops *o, const char *st_path,
-                                         int size, char *err, size_t errsz);
+struct clipcl_vision *clipcl_vision_load(struct ops *o,
+                                         const char *weights_path, int size,
+                                         char *err, size_t errsz);
 
 void clipcl_vision_free(struct clipcl_vision *v);
 

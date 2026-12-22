@@ -24,15 +24,17 @@
  * buffers live on the device of the ops given at load. */
 struct clipcl_text;
 
-/* Load every text_model tensor of the CLIP safetensors file at
- * st_path. Linear weights are uploaded through ocl_upload_weight (half
+/* Load every text_model tensor of the CLIP weight file at
+ * weights_path (safetensors or torch zip; StreetCLIP's
+ * pytorch_model.bin holds the same names). Linear weights are uploaded
+ * through ocl_upload_weight (half
  * when the backend runs precision=fp16); everything the non-GEMM
  * kernels read (the token and position embeddings, layer-norm gains,
  * the biases) stays float.
  *
  * Returns the tower, or NULL with err set when the file cannot be
  * opened or a tensor is missing or has the wrong element count. */
-struct clipcl_text *clipcl_text_load(struct ops *o, const char *st_path,
+struct clipcl_text *clipcl_text_load(struct ops *o, const char *weights_path,
                                      char *err, size_t errsz);
 
 void clipcl_text_free(struct clipcl_text *t);
