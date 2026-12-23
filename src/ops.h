@@ -18,7 +18,8 @@
 #define CLIPCL_ACT_GELU_TANH 4
 #define CLIPCL_ACT_QGELU 5 /* quick_gelu: x * sigmoid(1.702 x). */
 
-#define OPS_MAX_HEAD_DIM 128 /* attention kernel limit (AB * AMAXD). */
+#define OPS_MAX_HEAD_DIM 128 /* attention kernel limit (AB * AMAXD;
+                                attention_cpu's private arrays). */
 
 /* One GEMM operand: a buffer, an element offset, a row stride and the
  * two batch strides (0 shares the operand across that batch axis). */
@@ -33,7 +34,7 @@ struct ops {
     struct ocl_backend *ocl;
     cl_kernel gemm, gemm_big, gemm_cpu_t, gemm_cpu_n;
     cl_kernel gemm_h, gemm_big_h, gemm_cpu_t_h, gemm_cpu_n_h;
-    cl_kernel layernorm, l2norm_rows, softmax_rows, attention;
+    cl_kernel layernorm, l2norm_rows, softmax_rows, attention, attention_cpu;
     cl_kernel unfold, transpose2d, act_map, axpby, embed_rows, rff, topk;
     cl_mem scratch; /* im2col buffer of ops_patch_embed. */
     size_t scratch_bytes;

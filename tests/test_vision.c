@@ -161,7 +161,7 @@ int main(void)
     if (!clipcl_test_fexists(st_path))
         TEST_SKIP(st_path);
 
-    if (ocl_init(&ocl, NULL, -1, 0, &why, err, sizeof err) != 0)
+    if (ocl_init(&ocl, clipcl_test_device(), -1, 0, &why, err, sizeof err) != 0)
         TEST_SKIP(err);
     printf("device: %s [%s], profile %s (%s)\n", ocl.device_name,
            ocl.platform_name, ocl_arch_name(ocl.arch), why);
@@ -179,7 +179,8 @@ int main(void)
 
     /* precision=fp16: the weights go up as half, the arithmetic stays
      * float; only the embedding tolerance is spec'd for this path. */
-    if (ocl_init(&ocl_h, NULL, -1, 1, &why, err, sizeof err) == 0) {
+    if (ocl_init(&ocl_h, clipcl_test_device(), -1, 1, &why, err, sizeof err) ==
+        0) {
         printf("fp16-weight device: %s [%s]\n", ocl_h.device_name,
                ocl_h.platform_name);
         ops_init(&opsh, &ocl_h);

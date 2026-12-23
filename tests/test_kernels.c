@@ -7,8 +7,8 @@
  * 64), causal text attention (77 tokens, 12 heads), LayerNorm (768 and
  * 1024), softmax over a 100k gallery, RFF, top-k (with planted ties),
  * L2-norm, transpose, axpby and act_map — on the auto-selected device,
- * on a forced-CPU profile (gemm_cpu_t / gemm_cpu_n) and with
- * half-precision weights (precision=fp16, operand B read as half).
+ * on a forced-CPU profile (gemm_cpu_t / gemm_cpu_n / attention_cpu) and
+ * with half-precision weights (precision=fp16, operand B read as half).
  *
  * Tolerances: TODO §6 asks max abs error <= 1e-5 x max for kernels;
  * for outputs bounded by 1 (softmax, attention, layernorm, l2norm) the
@@ -1027,7 +1027,7 @@ int main(void)
     clipcl_jmp = &jb;
     rng_seed(0x5eed20261221ULL);
 
-    if (ocl_init(&ocl, NULL, -1, 0, &why, err, sizeof err) != 0)
+    if (ocl_init(&ocl, clipcl_test_device(), -1, 0, &why, err, sizeof err) != 0)
         TEST_SKIP(err);
     printf("device: %s [%s], profile %s (%s)\n", ocl.device_name,
            ocl.platform_name, ocl_arch_name(ocl.arch), why);
@@ -1043,8 +1043,8 @@ int main(void)
     ops_free(&ops);
     ocl_free(&ocl);
 
-    /* CPU profile: gemm_cpu_t / gemm_cpu_n. PoCL when present, else
-     * the first device with the profile forced. */
+    /* CPU profile: gemm_cpu_t / gemm_cpu_n and attention_cpu. PoCL when
+     * present, else the first device with the profile forced. */
     if (ocl_init(&ocl_cpu, "pocl", -1, 0, &why, err, sizeof err) != 0) {
         if (ocl_init(&ocl_cpu, NULL, OCL_ARCH_CPU, 0, &why, err, sizeof err) !=
             0)
@@ -1060,11 +1060,14 @@ int main(void)
               0);
     gemm_case(&opsc, "cpu_t_small_res", 100, 65, 33, 1, 1, CLIPCL_ACT_RELU, 1,
               0, 0);
+    attn_case(&opsc, "cpu_attn_257", 257, 16, 64, 0);
+    attn_case(&opsc, "cpu_attn_causal_77", 77, 12, 64, 1);
     ops_free(&opsc);
     ocl_free(&ocl_cpu);
 
     /* precision=fp16: operand B read as half from the second program. */
-    if (ocl_init(&ocl_h, NULL, -1, 1, &why, err, sizeof err) == 0) {
+    if (ocl_init(&ocl_h, clipcl_test_device(), -1, 1, &why, err, sizeof err) ==
+        0) {
         printf("fp16-weight device: %s [%s]\n", ocl_h.device_name,
                ocl_h.platform_name);
         ops_init(&opsh, &ocl_h);

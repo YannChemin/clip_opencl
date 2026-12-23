@@ -890,8 +890,18 @@ int clipcl_rank(clipcl_model *model, const unsigned char *rgb, int width,
     if (rc == CLIPCL_OK) {
         int j;
 
-        for (j = 0; j < n; j++)
+        for (j = 0; j < n; j++) {
+            /* As in clipcl_geolocate: never index by an unvalidated
+             * backend-supplied order. */
+            if (out_order[j] < 0 || out_order[j] >= n) {
+                snprintf(err, errsz,
+                         "clipcl: rank: backend order %d outside 0..%d",
+                         out_order[j], n - 1);
+                rc = CLIPCL_ERR_BACKEND;
+                break;
+            }
             out_probs[j] = lab_probs[out_order[j]];
+        }
     }
     G_free(embed);
     G_free(temb);
@@ -1076,6 +1086,30 @@ int clipcl_geolocate(clipcl_model *model, const unsigned char *rgb, int width,
         return CLIPCL_ERR_BACKEND;
     }
     for (i = 0; i < top_k; i++) {
+        /* A public API must not segfault on a backend that hands back
+         * an index outside the gallery (P9: an intermittent read-back
+         * under PoCL did exactly that; the guard turns any such event
+         * into an error naming the bad index and dumping both arrays —
+         * the captured values were float bit patterns of probabilities,
+         * so the dump shows whether probs stayed sane (read-side mix-up)
+         * or went denormal (write-side mix-up)). */
+        if (idxs[i] < 0 || idxs[i] >= model->ng) {
+            char dump[640];
+            size_t off = 0;
+            int j;
+
+            for (j = 0; j < top_k && (size_t)off < sizeof dump - 48; j++)
+                off += (size_t)snprintf(dump + off, sizeof dump - off,
+                                        " [%d]=%d/%g", j, idxs[j],
+                                        (double)probs[j]);
+            snprintf(err, errsz,
+                     "clipcl: geolocate: backend index %d outside 0..%d;"
+                     " idxs/probs%s",
+                     idxs[i], model->ng - 1, dump);
+            G_free(idxs);
+            G_free(probs);
+            return CLIPCL_ERR_BACKEND;
+        }
         out[i].lat = model->coords[2 * (size_t)idxs[i]];
         out[i].lon = model->coords[2 * (size_t)idxs[i] + 1];
         out[i].prob = probs[i];

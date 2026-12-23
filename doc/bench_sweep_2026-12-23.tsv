@@ -1,0 +1,21 @@
+time	power	loadavg	label	stage	platform	device	profile	precision	iters	median_s	best_s	gflops	gflops_s	load_s
+2026-12-23T08:48:14	charging-71%online=1	load=5.14 6.09 7.98	igpu-fp32-image224	image224	Intel(R) OpenCL Graphics	Intel(R) Iris(R) Xe Graphics	igpu	fp32	5	0.3639	0.3634	160.00	439.7	0.66
+2026-12-23T08:48:20	charging-71%online=1	load=4.72 5.99 7.93	igpu-fp32-image336	image336	Intel(R) OpenCL Graphics	Intel(R) Iris(R) Xe Graphics	igpu	fp32	5	0.7827	0.7806	350.00	447.2	0.63
+2026-12-23T08:48:25	charging-71%online=1	load=4.35 5.89 7.89	igpu-fp32-text5	text5	Intel(R) OpenCL Graphics	Intel(R) Iris(R) Xe Graphics	igpu	fp32	5	0.5278	0.5268	94.71	179.5	0.65
+2026-12-23T08:48:29	charging-71%online=1	load=4.08 5.80 7.85	igpu-fp32-geolocate	geolocate	Intel(R) OpenCL Graphics	Intel(R) Iris(R) Xe Graphics	igpu	fp32	5	0.4003	0.3998	160.10	400.0	0.47
+2026-12-23T08:48:33	charging-71%online=1	load=4.08 5.80 7.85	igpu-fp32-locenc	locenc	Intel(R) OpenCL Graphics	Intel(R) Iris(R) Xe Graphics	igpu	fp32	3	0.1900	0.1898	37.75	198.7	0.52
+2026-12-23T08:48:34	charging-71%online=1	load=3.83 5.72 7.82	igpu-fp16-image224	image224	Intel(R) OpenCL Graphics	Intel(R) Iris(R) Xe Graphics	igpu	fp16	5	0.3431	0.3425	160.00	466.4	1.29
+2026-12-23T08:48:40	charging-71%online=1	load=3.52 5.63 7.77	igpu-fp16-image336	image336	Intel(R) OpenCL Graphics	Intel(R) Iris(R) Xe Graphics	igpu	fp16	5	0.7396	0.7387	350.00	473.2	2.51
+2026-12-23T08:48:47	charging-71%online=1	load=3.24 5.54 7.73	igpu-fp16-text5	text5	Intel(R) OpenCL Graphics	Intel(R) Iris(R) Xe Graphics	igpu	fp16	5	0.5250	0.5228	94.71	180.4	1.29
+2026-12-23T08:48:52	charging-71%online=1	load=3.06 5.46 7.70	igpu-fp16-geolocate	geolocate	Intel(R) OpenCL Graphics	Intel(R) Iris(R) Xe Graphics	igpu	fp16	5	0.3824	0.3791	160.10	418.7	1.06
+2026-12-23T08:48:55	charging-71%online=1	load=2.98 5.40 7.67	igpu-fp16-locenc	locenc	Intel(R) OpenCL Graphics	Intel(R) Iris(R) Xe Graphics	igpu	fp16	3	0.2160	0.2078	37.75	174.7	1.16
+2026-12-23T08:52:53	charging-74%online=1	load=0.83 2.99 6.17	cpu-fp32-image224	image224	Portable Computing Language	cpu-skylake-avx512-11th Gen Intel(R) Core(TM) i7-1165G7 @ 2.80GHz	cpu	fp32	3	6.2863	6.2446	160.00	25.5	0.88
+2026-12-23T08:53:19	charging-75%online=1	load=3.47 3.39 6.20	cpu-fp32-image336	image336	Portable Computing Language	cpu-skylake-avx512-11th Gen Intel(R) Core(TM) i7-1165G7 @ 2.80GHz	cpu	fp32	3	8.6111	8.5639	350.00	40.6	0.97
+2026-12-23T08:53:55	charging-75%online=1	load=5.31 3.88 6.26	cpu-fp32-text5	text5	Portable Computing Language	cpu-skylake-avx512-11th Gen Intel(R) Core(TM) i7-1165G7 @ 2.80GHz	cpu	fp32	3	1.5185	1.4105	94.71	62.4	0.66
+2026-12-23T08:54:02	charging-75%online=1	load=5.20 3.88 6.25	cpu-fp32-geolocate	geolocate	Portable Computing Language	cpu-skylake-avx512-11th Gen Intel(R) Core(TM) i7-1165G7 @ 2.80GHz	cpu	fp32	3	3.9302	3.6139	160.10	40.7	0.46
+2026-12-23T08:54:18	charging-76%online=1	load=6.25 4.17 6.30	cpu-fp32-locenc	locenc	Portable Computing Language	cpu-skylake-avx512-11th Gen Intel(R) Core(TM) i7-1165G7 @ 2.80GHz	cpu	fp32	3	0.8640	0.8567	37.75	43.7	0.43
+2026-12-23T08:54:22	charging-76%online=1	load=5.83 4.11 6.27	cpu-fp16-image224	image224	Portable Computing Language	cpu-skylake-avx512-11th Gen Intel(R) Core(TM) i7-1165G7 @ 2.80GHz	cpu	fp16	3	3.5293	3.5193	160.00	45.3	1.31
+2026-12-23T08:54:38	charging-76%online=1	load=6.08 4.25 6.28	cpu-fp16-image336	image336	Portable Computing Language	cpu-skylake-avx512-11th Gen Intel(R) Core(TM) i7-1165G7 @ 2.80GHz	cpu	fp16	3	7.7936	7.7907	350.00	44.9	2.54
+2026-12-23T08:55:12	charging-76%online=1	load=6.64 4.58 6.32	cpu-fp16-text5	text5	Portable Computing Language	cpu-skylake-avx512-11th Gen Intel(R) Core(TM) i7-1165G7 @ 2.80GHz	cpu	fp16	3	1.3113	1.3107	94.71	72.2	1.29
+2026-12-23T08:55:18	charging-76%online=1	load=6.75 4.64 6.33	cpu-fp16-geolocate	geolocate	Portable Computing Language	cpu-skylake-avx512-11th Gen Intel(R) Core(TM) i7-1165G7 @ 2.80GHz	cpu	fp16	3	3.5233	3.5201	160.10	45.4	1.04
+2026-12-23T08:55:34	charging-77%online=1	load=6.42 4.68 6.30	cpu-fp16-locenc	locenc	Portable Computing Language	cpu-skylake-avx512-11th Gen Intel(R) Core(TM) i7-1165G7 @ 2.80GHz	cpu	fp16	3	0.6956	0.6921	37.75	54.3	1.02

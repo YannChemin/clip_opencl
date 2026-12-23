@@ -58,6 +58,16 @@ static inline int clipcl_test_done(const char *name)
     return 0;
 }
 
+/* Device selection for the tests: $CLIPCL_TEST_DEVICE when set, else
+ * NULL (auto). Lets a run force one backend — pocl on a machine without
+ * a GPU, or the dGPU on a server shared with a desktop. */
+static inline const char *clipcl_test_device(void)
+{
+    const char *d = getenv("CLIPCL_TEST_DEVICE");
+
+    return d && *d ? d : NULL;
+}
+
 /* A writable scratch path: $TMPDIR (or /tmp), the pid and the name, so a
  * test runs on any machine and two runs never collide. NULL when the
  * name does not fit. */

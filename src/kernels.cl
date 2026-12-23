@@ -618,6 +618,7 @@ attention(__global const float *Q, const long qoff, const int ldq,
     __local float ks[AB][AB * AMAXD + 1];
     __local float vs[AB][AB * AMAXD + 1];
     __local float p[AB][AB + 1];
+    __local float e[AB][AB + 1]; /* the row's exponentials, once each */
     const int j = get_local_id(0), i = get_local_id(1);
     const int q0 = get_group_id(1) * AB, h = get_group_id(2);
     const int qi = q0 + i;
@@ -656,6 +657,12 @@ attention(__global const float *Q, const long qoff, const int ldq,
         mn = m;
         for (t = 0; t < AB; t++)
             mn = fmax(mn, p[i][t]);
+        /* The whole row shares the same exponentials, so compute each
+         * once: on a CPU exp() is a libm call, and doing it per output
+         * column cost AB times as much (P9: attention was 3 GFLOP/s
+         * against 105 for the GEMMs). Same values, same order. */
+        e[i][j] = mn > -INFINITY ? exp(p[i][j] - mn) : 0.0f;
+        barrier(CLK_LOCAL_MEM_FENCE);
         if (mn > -INFINITY) {
             float sum = 0.0f;
 
@@ -663,11 +670,11 @@ attention(__global const float *Q, const long qoff, const int ldq,
             for (t = 0; t < AMAXD; t++)
                 o[t] *= corr;
             for (int kk = 0; kk < AB; kk++) {
-                const float e = exp(p[i][kk] - mn);
+                const float ev = e[i][kk];
 
-                sum += e;
+                sum += ev;
                 for (t = 0; t < AMAXD && j + AB * t < d; t++)
-                    o[t] = mad(e, vs[kk][j + AB * t], o[t]);
+                    o[t] = mad(ev, vs[kk][j + AB * t], o[t]);
             }
             l = l * corr + sum;
             m = mn;
@@ -678,6 +685,61 @@ attention(__global const float *Q, const long qoff, const int ldq,
         for (t = 0; t < AMAXD && j + AB * t < d; t++)
             O[ooff + (long)qi * ldo + h * d + j + AB * t] =
                 l > 0.0f ? o[t] / l : 0.0f;
+}
+
+/* CPU variant of attention: one work-item per query row and head, no
+ * local memory and no barriers. PoCL runs local-memory work-groups at
+ * about 1 % of peak (the reason gemm_cpu_t / gemm_cpu_n exist): the
+ * blocked kernel above spent its time on __local traffic and barriers
+ * there (P9: 3 GFLOP/s against 105 for the GEMMs). The online softmax
+ * is the same — keys in order, rescale on a new maximum — so results
+ * differ from the blocked kernel only by rounding. d <= 128, enforced
+ * by ops_attention. */
+__kernel void attention_cpu(__global const float *Q, const long qoff,
+                            const int ldq, __global const float *K,
+                            const long koff, const int ldk,
+                            __global const float *V, const long voff,
+                            const int ldv, __global float *O, const long ooff,
+                            const int ldo, const int Nq, const int Nk,
+                            const int d, const float scale,
+                            __global const uchar *kmask, const int causal)
+{
+    const int qi = get_global_id(0), h = get_global_id(1);
+    float q[128], o[128];
+    float m = -INFINITY, l = 0.0f;
+    int c, k, kend;
+
+    if (qi >= Nq)
+        return;
+    Q += qoff + h * d;
+    K += koff + h * d;
+    V += voff + h * d;
+    for (c = 0; c < d; c++) {
+        q[c] = Q[(long)qi * ldq + c] * scale;
+        o[c] = 0.0f;
+    }
+    kend = causal && qi + 1 < Nk ? qi + 1 : Nk;
+    for (k = 0; k < kend; k++) {
+        float s = 0.0f, e, corr;
+
+        if (kmask && !kmask[k])
+            continue;
+        for (c = 0; c < d; c++)
+            s = mad(q[c], K[(long)k * ldk + c], s);
+        if (s > m) {
+            corr = exp(m - s); /* 0 on the first valid key */
+            for (c = 0; c < d; c++)
+                o[c] *= corr;
+            l *= corr;
+            m = s;
+        }
+        e = exp(s - m);
+        l += e;
+        for (c = 0; c < d; c++)
+            o[c] = mad(e, V[(long)k * ldv + c], o[c]);
+    }
+    for (c = 0; c < d; c++)
+        O[ooff + (long)qi * ldo + h * d + c] = l > 0.0f ? o[c] / l : 0.0f;
 }
 
 /* Local windows of a (C, H, W) tensor, as torch F.unfold: kh x kw

@@ -434,6 +434,67 @@ int clipcl_geoclip_cache_key(const char *locenc_path, const char *csv_path,
     return 0;
 }
 
+/* The top-k invariants the topk kernel guarantees: every index lies in
+ * 0..ng-1, no index appears twice, and the probabilities are in [0,1] and
+ * non-increasing. PoCL (cpu profile) intermittently overwrites one of the
+ * k output slots with deterministic float garbage — a magic pre-fill showed
+ * the store is replaced, not lost — while the softmax probabilities in
+ * d_logits, which topk reads, stay intact. The check is cheap (k <= 32) and
+ * lets geolocate detect a corrupted read-back and recompute it. */
+static int geo_topk_ok(const int *idxs, const float *probs, int ng, int k)
+{
+    int i, j;
+
+    for (i = 0; i < k; i++) {
+        if (idxs[i] < 0 || idxs[i] >= ng)
+            return 0;
+        /* The two-sided test also rejects NaN. */
+        if (!(probs[i] >= 0.0f) || !(probs[i] <= 1.0f))
+            return 0;
+        for (j = 0; j < i; j++)
+            if (idxs[j] == idxs[i])
+                return 0;
+        if (i > 0 && probs[i] > probs[i - 1])
+            return 0;
+    }
+    return 1;
+}
+
+/* Host top-k of ng probabilities: the k largest, value descending and,
+ * among equal values, the smaller index first — the order torch.topk and
+ * the topk kernel produce, so a fallback result is indistinguishable from
+ * a correct device one. O(ng*k) with k <= 32; only the corrupted path runs
+ * it, and on the cpu profile d_logits already lives in host memory. */
+static void geo_host_topk(const float *p, int ng, int k, int *idxs,
+                          float *probs)
+{
+    char *used = G_calloc((size_t)ng, 1);
+    int round, j;
+
+    for (round = 0; round < k; round++) {
+        int best = -1;
+        float bv = -INFINITY;
+
+        for (j = 0; j < ng; j++) {
+            if (used[j])
+                continue;
+            if (p[j] > bv || (p[j] == bv && j < best)) {
+                bv = p[j];
+                best = j;
+            }
+        }
+        if (best < 0) { /* k > ng: exhaust the gallery, as the kernel does */
+            idxs[round] = 0x7fffffff;
+            probs[round] = -INFINITY;
+            continue;
+        }
+        used[best] = 1;
+        idxs[round] = best;
+        probs[round] = bv;
+    }
+    G_free(used);
+}
+
 int clipcl_geoclip_predict(struct clipcl_geoclip *g, const float *img_feat,
                            cl_mem gallery, int ng, int k, int *idxs,
                            float *probs, char *err, size_t errsz)
@@ -471,6 +532,25 @@ int clipcl_geoclip_predict(struct clipcl_geoclip *g, const float *img_feat,
     ops_topk(g->ops, d_logits, ng, d_vals, d_idxs, ng, k, 1);
     ocl_read(g->ocl, d_vals, 0, probs, (size_t)k * sizeof(float));
     ocl_read(g->ocl, d_idxs, 0, idxs, (size_t)k * sizeof(cl_int));
+    /* PoCL (cpu profile) intermittently overwrites one topk output slot
+     * with deterministic float garbage; a magic pre-fill proved the store
+     * is replaced, not lost, and that d_logits — the softmax probabilities
+     * topk reads — is untouched. Validate the device result and, on any
+     * broken invariant, recompute the top-k on the host from d_logits. The
+     * gpu path validates clean and keeps the 20-byte read-back; the
+     * fallback only ever runs on the corrupted cpu path. */
+    if (!geo_topk_ok(idxs, probs, ng, k)) {
+        float *lg = G_malloc((size_t)ng * sizeof(float));
+
+        ocl_read(g->ocl, d_logits, 0, lg, (size_t)ng * sizeof(float));
+        geo_host_topk(lg, ng, k, idxs, probs);
+        G_free(lg);
+        if (getenv("CLIPCL_TOPK_DEBUG"))
+            fprintf(stderr,
+                    "clipcl: geoclip device top-k invalid (ng=%d k=%d),"
+                    " host fallback used\n",
+                    ng, k);
+    }
     ocl_release(g->ocl, &d_img);
     ocl_release(g->ocl, &d_vals);
     ocl_release(g->ocl, &d_idxs);

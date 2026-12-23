@@ -121,6 +121,7 @@ void ops_init(struct ops *o, struct ocl_backend *ocl)
     o->l2norm_rows = ocl_kernel(ocl, "l2norm_rows");
     o->softmax_rows = ocl_kernel(ocl, "softmax_rows");
     o->attention = ocl_kernel(ocl, "attention");
+    o->attention_cpu = ocl_kernel(ocl, "attention_cpu");
     o->unfold = ocl_kernel(ocl, "unfold");
     o->transpose2d = ocl_kernel(ocl, "transpose2d");
     o->act_map = ocl_kernel(ocl, "act_map");
@@ -133,11 +134,11 @@ void ops_init(struct ops *o, struct ocl_backend *ocl)
 void ops_free(struct ops *o)
 {
     cl_kernel *ks[] = {
-        &o->gemm,       &o->gemm_big,    &o->gemm_cpu_t,   &o->gemm_cpu_n,
-        &o->gemm_h,     &o->gemm_big_h,  &o->gemm_cpu_t_h, &o->gemm_cpu_n_h,
-        &o->layernorm,  &o->l2norm_rows, &o->softmax_rows, &o->attention,
-        &o->unfold,     &o->transpose2d, &o->act_map,      &o->axpby,
-        &o->embed_rows, &o->rff,         &o->topk};
+        &o->gemm,          &o->gemm_big,    &o->gemm_cpu_t,   &o->gemm_cpu_n,
+        &o->gemm_h,        &o->gemm_big_h,  &o->gemm_cpu_t_h, &o->gemm_cpu_n_h,
+        &o->layernorm,     &o->l2norm_rows, &o->softmax_rows, &o->attention,
+        &o->attention_cpu, &o->unfold,      &o->transpose2d,  &o->act_map,
+        &o->axpby,         &o->embed_rows,  &o->rff,          &o->topk};
     size_t i;
 
     if (!o->ocl)
@@ -374,10 +375,13 @@ void ops_attention(struct ops *o, struct opnd Q, struct opnd K, struct opnd V,
                    struct opnd O, int Nq, int Nk, int nh, int d, float scale,
                    cl_mem kmask, int causal)
 {
-    cl_kernel k = o->attention;
+    /* CPU: one work-item per (query, head) with no local memory; GPU:
+     * the blocked flash kernel, 16 x 16 per (query block, head). */
+    int cpu = o->ocl->arch == OCL_ARCH_CPU;
+    cl_kernel k = cpu ? o->attention_cpu : o->attention;
     cl_int cNq = Nq, cNk = Nk, cd = d, ccausal = causal;
     cl_float cs = scale;
-    size_t gs[3] = {16, round_up(Nq, 16), (size_t)nh}, ls[3] = {16, 16, 1};
+    size_t gs[3], ls[3] = {16, 16, 1};
 
     if (d < 1 || d > OPS_MAX_HEAD_DIM)
         G_fatal_error(_("OpenCL: attention head dimension %d not in 1..%d"), d,
@@ -400,6 +404,18 @@ void ops_attention(struct ops *o, struct opnd Q, struct opnd K, struct opnd V,
     SETARG(k, 15, cs);
     SETARG(k, 16, kmask);
     SETARG(k, 17, ccausal);
+    if (cpu) {
+        gs[0] = (size_t)Nq;
+        gs[1] = (size_t)nh;
+        gs[2] = 1;
+        ops_run(o->ocl, k, 3, gs, NULL, "attention_cpu",
+                4.0 * nh * (2.0 * Nq * d + 2.0 * Nk * d),
+                4.0 * Nq * Nk * d * nh);
+        return;
+    }
+    gs[0] = 16;
+    gs[1] = round_up(Nq, 16);
+    gs[2] = (size_t)nh;
     ops_run(o->ocl, k, 3, gs, ls, "attention",
             4.0 * nh * (2.0 * Nq * d + 2.0 * Nk * d), 4.0 * Nq * Nk * d * nh);
 }

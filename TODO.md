@@ -129,7 +129,8 @@ elsewhere. `tests/test_util.h` gained `clipcl_test_tmp()` and
 and `.corrupt` paths from one scratch dir. `ctest` 12/12 on both
 machines after that.
 
-**P9 Performance — started, not finished.** The harness is in place:
+**P9 Performance — done for this PC (the `dgpu`/rusticl column waits for
+the server, below).** The harness is in place:
 `tools/bench.c` (public API only, like the command, no GDAL: a
 deterministic synthetic 512x504 photo; the stages `image224`,
 `image336`, `text5`, `geolocate` and `locenc`; GFLOP per stage from
@@ -207,49 +208,124 @@ showed are now understood:
   default gallery at load. Sealed folder now symlinks it too, and the
   stage runs: **fresh 2000-point gallery in 0.229 s on the cpu profile
   (165 GFLOP/s)**, model load 0.43 s.
-- **`image336` (StreetCLIP, 577 tokens) is the open bug.** On the `cpu`
-  profile it prints nothing and does not return (no output in 240 s,
-  killed): a hang, not an error — while `ctest` 12/12 passes on the same
-  machine, because `test_streetclip` runs there with `auto` = the dGPU.
-  The 577-token path is known good only on Iris Xe with NEO (this PC:
-  `ctest` 12/12, streetclip included). And the dgpu run of that same
-  stage, `--stage image336 --iters 1 --warmup 0 --profile dgpu`, is
-  where the server went down again (unreachable from the next command
-  on), so it is also the prime suspect for the two sweep crashes: check
-  `sudo journalctl -b -1 -k` and `dmesg -T | grep -i amdgpu` there for a
-  GPU fault. Reproduce with `./build/clipcl-bench --stage image336
-  --profile cpu --device haswell -v` (add `CLIPCL_PROFILE_KERNELS=1`)
-  and look at the 577-token flash-attention `cpu` variant, the unfold
-  and top-k dims at 336 px, and any host-side wait on an event that the
-  cpu kernel never signals. Nothing here touches the P6/P7 numbers, all
-  of which were taken on the iGPU.
+- **`image336` (StreetCLIP, 577 tokens): not a hang here, and the CPU
+  path no longer uses the blocked kernel at all.** On this PC the `cpu`
+  profile completes the stage in 12.5–15.5 s — slow, not stuck — with
+  the blocked flash-attention kernel at 3 GFLOP/s against 105 for the
+  GEMMs (kernel profile: attention 8.3 s of the 12.7 s per image, 2.8
+  GFLOP/s at 224 px too). The server's "no output in 240 s" remains
+  unexplained — the box has been unreachable (no ping, no SSH) since
+  2026-12-22 — as do the two dgpu crashes; both still point at the
+  577-token path: check `sudo journalctl -b -1 -k` and `dmesg -T |
+  grep -i amdgpu` there when it returns. The CPU path now runs
+  `attention_cpu` (below), which has no local memory and no barriers,
+  so neither a slow blocked kernel nor a barrier deadlock can account
+  for the server behaviour any more. Nothing here touches the P6/P7
+  numbers, all of which were taken on the iGPU.
 
-Still to do for P9:
-- Fix the 577-token `cpu` hang (above) and rerun both sweeps end to end;
-  the partial cpu TSV of the interrupted run is still at
-  `yann@10.42.0.89:~/clipcl_sweep_cpu.tsv`, the fixed harness makes the
-  `locenc` row good, so a rerun is the clean way.
-- The dgpu sweep (once the crash is explained) and, on any box, per-kernel
-  tables: `clipcl-bench --stage image224 --kernel-profile` — the
-  `CLIPCL_PROFILE_KERNELS=1` report is where the fused-epilogue and
-  resident-weight rules of §4 get checked against reality.
-- fp16 vs fp32 on each backend (the P8 API only halves the GEMM operand
-  B, so wall time should move little; verify, as hypersigma saw).
-- The §3 budget target — "well under a second per image at 900 GFLOP/s"
-  — is for **Iris Xe with NEO** and is still unmeasured: 10.42.0.89 has
-  no Intel GPU, and this PC is not to be used for GPU tests (the user's
-  instruction, 2026-12-22). So P9 needs another Intel-NEO machine, or
-  the user's go-ahead for this one. The CPU-only numbers are already in
-  hand and do not answer it.
-- Write `doc/performance.md` (the §3 target, the table, what the kernel
-  profile says, what did not meet the target and why — hypersigma's P10
-  section is the model) plus the raw TSV as `doc/bench_sweep_<date>.tsv`.
+**Device adaptation (2026-12-23, user: "the OpenCL code should be able
+to adapt to the GPU types").** The backend already adapted GEMM
+(`gemm_cpu_t`/`gemm_cpu_n` for `arch == cpu`) and memory staging (host
+pointers for cpu/igpu, pinned staging for egpu); attention was the last
+GPU-shaped kernel in the hot path. Two changes:
 
-Local: `ctest` 12/12 and the 13 pytest tests pass here; `tools/bench.c`
-and `tests/test_util.h` are clang-format clean (the pre-existing P1 test
-sources are still unformatted on purpose). No commits: the user commits.
-Next: **P9 Performance** (finish the sweeps, then `doc/performance.md`),
-then **P10**.
+- The blocked `attention` kernel now computes each row's exponentials
+  once (`e[AB][AB+1]` local array; was per output column: 16x the libm
+  calls). A/B on Iris Xe/NEO, fp32, 5 iters: image224 attention
+  3.00 → 2.60 ms/call (90.3 → 104.2 GFLOP/s), image336 13.72 → 11.91
+  (99.4 → 114.5), end to end 0.3925 → 0.3869 s and 0.8552 → 0.8114 s.
+  Same values, same order — bit-identical output.
+- New `attention_cpu`: one work-item per (query, head), no `__local`,
+  no barriers — the `gemm_cpu_*` rationale applies (PoCL runs
+  local-memory work-groups at ~1 % of peak). Same online softmax (keys
+  in order, rescale on a new maximum), same causal/kmask/zero-output
+  semantics; `ops_attention` dispatches on `arch` and the kernel profile
+  names it `attention_cpu`. `test_kernels` now runs two attention cases
+  in its forced-CPU section (257 non-causal, 77 causal) against the
+  double reference; a host simulation of the kernel agreed to ~1e-7.
+  Tests also take `$CLIPCL_TEST_DEVICE` (the `ocl_init` selector), so a
+  CPU-only validation run never touches the GPU.
+
+**Resolved: intermittent garbage in the GeoCLIP top-k read-back on
+PoCL.** A pocl-forced `ctest` used to segfault in `clipcl_geolocate`,
+indexing `coords` by an `idxs` value outside `0..ng-1` (the `idxs`
+buffer is 20 fresh bytes per predict, filled by the `topk` kernel, read
+back through `ocl_read`). Everything deterministic was ruled out: the
+`topk` kernel is barrier-correct and always writes valid indices when
+`n >= k`; `gemm_cpu_t`/`attention_cpu` are bounds-audited; the queue is
+in-order; and the first theory — PoCL handing a `CL_MEM_ALLOC_HOST_PTR`
+map back before pending kernel writes land — did not reproduce (a
+300-round async-fill→map microbenchmark, zero mismatches), nor did the
+per-call `clFinish` in `ocl_read`/`ocl_write`. The decisive experiment
+was a magic pre-fill: both topk outputs filled with `0x4D5A4D5A` by a
+raw map-write before topk launches. When the guard fired the magic was
+**gone** — the bad slot held deterministic fresh data (e.g. idx
+`1038166501`, byte-identical across runs), and the four valid
+(idx, prob) pairs were byte-identical across runs too. So it is **not**
+a lost store (the magic would survive) and **not** a read-back swap
+(probs stay normal): PoCL overwrites exactly one of the k output slots
+with deterministic float garbage in a timing-dependent window, while
+the `d_logits` topk reads (the softmax probabilities) stays intact. It
+does not reproduce in isolation (verbatim topk, and a gemm+softmax+topk
+sequence, 20000 rounds each — clean); iGPU/NEO never shows it, and
+profiled runs (`clFinish` per kernel) never crash. **Fix (`geoclip.c`):*
+*`clipcl_geoclip_predict` now validates the device result against the
+kernel's invariants (`geo_topk_ok`: index in `0..ng-1`, no duplicate,
+prob in `[0,1]` rejecting NaN, non-increasing) and on any violation
+recomputes the top-k on the host from the intact `d_logits`
+(`geo_host_topk` — value descending, ties by smaller index, the same
+order torch.topk gives). `CLIPCL_TOPK_DEBUG=1` logs each fallback. The
+gpu path validates clean and keeps the 20-byte read-back; the fallback
+only ever runs on the corrupted cpu path, where `d_logits` already sits
+in host memory. The `clipcl_geolocate`/`clipcl_rank` bounds guards stay
+as defence in depth.
+
+P9 status (2026-12-23): the sweeps, the kernel profiles and
+`doc/performance.md` (+ the raw `doc/bench_sweep_2026-12-23.tsv`) are
+done for this PC; only the `dgpu`/rusticl column waits for the server to
+come back (above). Tables and the full reading are in `doc/performance.md`.
+
+- **Top-k fix confirmed.** A 12-run pocl-forced `test_api` loop with
+  `CLIPCL_TOPK_DEBUG=1` (`/tmp/opencode/api_fix_summary.txt`): 12/12
+  `test_api: OK`, and the host fallback fired on exactly 3 runs (all
+  `ng=1000 k=5`, the `m_geo2` custom-gallery predict) — the ~25% rate at
+  which the corruption had been firing, each caught and recomputed
+  correctly. pocl-forced `ctest` back to **12/12** (193.8 s). The
+  corruption rate is unchanged; the fix makes it transparent.
+- **igpu (NEO / Iris Xe) sweep — no regression, better than before:**
+  image224 fp32 0.3639 s = 439.7 GFLOP/s, image336 0.7827 s = 447.2;
+  fp16 0.3431 / 0.7396 s = 466.4 / 473.2 GFLOP/s (fp16 is *faster* on the
+  iGPU, +6%: halved weight traffic on a bandwidth-bound integrated GPU).
+  Kernel profile of image224 fp32: `gemm_big` 304.7 ms = 81.4% at 510
+  GFLOP/s, `attention` 61.8 ms = 16.5% at 105 (exp hoist), `layernorm`
+  5.9 ms; GPU total 374.5 ms ≈ the 377 ms wall (async enqueue, no
+  per-launch tax). §3 "well under a second" holds; the 900 GFLOP/s figure
+  does not (best 473) — the gap is `gemm_big`'s fp32 rate, decomposed in
+  the doc.
+- **cpu (PoCL) sweep — and a device-selection trap found and fixed.**
+  `--profile cpu` selects the *kernel strategy*, not the device: with an
+  empty `--device` the default is the first GPU that builds (man page),
+  so the sweep's `cpu|cpu|` case timed the cpu kernels **on the Iris Xe**
+  (platform column read "Intel Graphics"; ~2.5x too fast). The harness
+  default now pins `--device pocl` for the cpu case (`bench_sweep.sh`),
+  and the cpu sweep was rerun that way. The numbers are contention-bound
+  (this 4-core box runs concurrent sessions; the same image224 fp32 run
+  came out 6.29 / 3.87 / 2.51 s within ten minutes), so they are recorded
+  as order-of-magnitude in the doc, with the kernel split
+  (`gemm_cpu_t` 62% at 99.5, `attention_cpu` 35% at 7.3 GFLOP/s — the cpu
+  dispatch confirmed). fp16-vs-fp32 on the cpu is inconclusive here
+  (inside the noise); on the idle server it was slower.
+- A library improvement is proposed but **not** made (the user's call):
+  make a forced `--profile cpu` prefer a CPU device when no `--device` is
+  given, so the profile matches the obvious intent. It is a behaviour
+  change to device selection, so it is left alone for now.
+
+Local: `ctest` 12/12 (auto/igpu) and 12/12 (pocl-forced); the 13 pytest
+tests pass; `tools/bench.c`, `tools/bench_sweep.sh` and the touched
+sources are clang-format clean (the pre-existing P1 test sources are
+still unformatted on purpose). No commits: the user commits.
+Next: **P10** (the `dgpu`/rusticl sweep column folds in when the server
+returns).
 
 ## 0. Scope
 

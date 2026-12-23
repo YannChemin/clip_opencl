@@ -119,7 +119,7 @@ int main(void)
     if (!clipcl_test_fexists(path))
         TEST_SKIP("synthetic geoclip top5 goldens missing");
 
-    if (ocl_init(&ocl, NULL, -1, 0, &why, err, sizeof err) != 0)
+    if (ocl_init(&ocl, clipcl_test_device(), -1, 0, &why, err, sizeof err) != 0)
         TEST_SKIP(err);
     printf("device: %s [%s], profile %s (%s)\n", ocl.device_name,
            ocl.platform_name, ocl_arch_name(ocl.arch), why);
@@ -365,7 +365,8 @@ int main(void)
     free(coords);
 
     /* --- fp16 weights: the image head must stay close. --- */
-    if (ocl_init(&ocl_h, NULL, -1, 1, &why, err, sizeof err) == 0) {
+    if (ocl_init(&ocl_h, clipcl_test_device(), -1, 1, &why, err, sizeof err) ==
+        0) {
         double cmin = 1.0;
 
         printf("fp16-weight device: %s [%s]\n", ocl_h.device_name,

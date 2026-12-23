@@ -493,6 +493,16 @@ void ocl_write(struct ocl_backend *ocl, cl_mem dst, size_t off, const void *src,
     void *p;
 
     if (ocl->arch == OCL_ARCH_CPU || ocl->arch == OCL_ARCH_IGPU) {
+        /* Defensive serialization (P9): an intermittent read-back bug
+         * made test_api index by garbage once on the cpu profile. The
+         * obvious theory — PoCL handing a host-pointer map back before
+         * pending kernel writes land — did not reproduce in isolation
+         * (PoCL 6.0 ordered 300 rounds of async fill -> map correctly),
+         * so this clFinish is belt-and-braces, not a proven fix; the
+         * wait is per call, not per kernel, and costs nothing measurable
+         * on the cpu profile. */
+        if (ocl->arch == OCL_ARCH_CPU)
+            ocl_check(clFinish(ocl->queue), "clFinish");
         p = clEnqueueMapBuffer(ocl->queue, dst, CL_TRUE, CL_MAP_WRITE, off, n,
                                0, NULL, NULL, &err);
         ocl_check(err, "clEnqueueMapBuffer");
@@ -518,6 +528,13 @@ void ocl_read(struct ocl_backend *ocl, cl_mem src, size_t off, void *dst,
     void *p;
 
     if (ocl->arch == OCL_ARCH_CPU || ocl->arch == OCL_ARCH_IGPU) {
+        /* See ocl_write: a defensive drain before the map. A blocking map
+         * is ordered by the spec, and this clFinish is *not* the fix for
+         * the intermittent top-k corruption — that was an overwrite of the
+         * topk output slots, handled in clipcl_geoclip_predict (validate +
+         * host fallback). Kept as cheap belt-and-braces. */
+        if (ocl->arch == OCL_ARCH_CPU)
+            ocl_check(clFinish(ocl->queue), "clFinish");
         p = clEnqueueMapBuffer(ocl->queue, src, CL_TRUE, CL_MAP_READ, off, n, 0,
                                NULL, NULL, &err);
         ocl_check(err, "clEnqueueMapBuffer");

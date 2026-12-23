@@ -17,7 +17,12 @@
 #   BENCH      the clipcl-bench binary  (default ./build/clipcl-bench)
 #   ITERS      timed iterations per run (default 5)
 #   CASES      space-separated "label|profile|device" triples to run
-#              (device may be empty; default: the auto device, then cpu).
+#              (device may be empty; default: the auto device, then the
+#              PoCL cpu pinned with --device pocl -- the cpu profile alone
+#              would not pick a cpu device: the device default is the first
+#              GPU that builds, and the profile only selects the kernel
+#              strategy, so "cpu|cpu|" would time the cpu kernels on the
+#              GPU. Pass an explicit device for any cpu case.)
 #
 # Every stage is run as its own process, so a stage that cannot run (no
 # streetclip weights, no gallery cache) fails alone instead of taking the
@@ -72,7 +77,7 @@ run_case() {
         cases=$(printf '%s\n' "$CASES" | tr ' ' '\n')
     else
         cases='auto|auto|
-cpu|cpu|'
+cpu|cpu|pocl'
     fi
 
     printf '%s\n' "$cases" | while IFS='|' read -r label prof dev; do

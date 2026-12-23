@@ -116,6 +116,13 @@ static void sealed_cleanup(void)
                 unlinkat(dirfd(d), de->d_name, 0); /* files and links */
         closedir(d);
     }
+    /* The loop above cannot remove a subdirectory (unlinkat flags 0 on a
+     * dir is EISDIR), and the nested CLIP tower dir holds the
+     * model.safetensors symlink, so drop that first; otherwise both rmdir
+     * fail and the whole sealed dir litters the working tree. */
+    snprintf(nested, sizeof nested,
+             "%s/clip-vit-large-patch14/model.safetensors", sealed_dir);
+    unlink(nested);
     snprintf(nested, sizeof nested, "%s/clip-vit-large-patch14", sealed_dir);
     rmdir(nested);
     rmdir(sealed_dir);
