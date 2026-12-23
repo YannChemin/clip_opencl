@@ -68,13 +68,13 @@ install(TARGETS clipcl EXPORT clipclTargets
 include(CMakePackageConfigHelpers)
 set(CLIPCL_CMAKEDIR ${CMAKE_INSTALL_LIBDIR}/cmake/clipcl)
 install(EXPORT clipclTargets NAMESPACE clipcl:: DESTINATION ${CLIPCL_CMAKEDIR})
-configure_package_config_file(cmake/clipcl-config.cmake.in
-  ${CMAKE_CURRENT_BINARY_DIR}/clipcl-config.cmake
+configure_package_config_file(cmake/clipclConfig.cmake.in
+  ${CMAKE_CURRENT_BINARY_DIR}/clipclConfig.cmake
   INSTALL_DESTINATION ${CLIPCL_CMAKEDIR})
 write_basic_package_version_file(
   ${CMAKE_CURRENT_BINARY_DIR}/clipclConfigVersion.cmake
   COMPATIBILITY SameMinorVersion)
-install(FILES ${CMAKE_CURRENT_BINARY_DIR}/clipcl-config.cmake
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/clipclConfig.cmake
               ${CMAKE_CURRENT_BINARY_DIR}/clipclConfigVersion.cmake
         DESTINATION ${CLIPCL_CMAKEDIR})
 install(FILES include/clipcl.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
