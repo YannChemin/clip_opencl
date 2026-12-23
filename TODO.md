@@ -111,7 +111,8 @@ over the header, ABI check at import, numpy in and out: `Context`,
 `fetch()`/`models_present()`/`list_devices()`; `pyproject.toml` and
 13 pytest tests against the same goldens (all pass, streetclip and
 photo sections skip when absent). `clipcl.pc`, `clipcl-config.cmake`
-(target `clipcl::clipcl`), `doc/clipcl.1` and `doc/libclipcl.3`; the
+(target `clipcl::clipcl`; renamed `clipclConfig.cmake` in P10, below),
+`doc/clipcl.1` and `doc/libclipcl.3`; the
 install (bin, lib, header, .pc, cmake package, man pages) was
 verified against a staging prefix with both a pkg-config and a
 `find_package` consumer. `test_api` links the shared library and
@@ -400,32 +401,72 @@ build noise is the benign `libc6` usr-is-merged shlibdeps diversion
 notice and the standard unused-`CMAKE_EXPORT_NO_PACKAGE_REGISTRY`
 CMake note.
 
-**Remaining for P10:**
+**Lintian gate — clean (2026-12-23).** Both findings fixed:
 
-1. `lintian -I --pedantic` on the `.changes` currently reports one
-   error: `clipcl: description-contains-invalid-control-statement
-   line 3` — the `clipcl` stanza's description wraps a line starting
-   ` ...).` (the tail of "(JPEG, PNG, GeoTIFF, ...)"); policy 5.6.13
-   allows only a bare ` .` paragraph separator, nothing after it on
-   the line. Fix: re-wrap that description so no line starts with a
-   dot (the text itself is fine). Plus one info tag,
-   `typo-in-manual-page lon long` (`doc/clipcl.1`: "(lat, lon)" —
-   *lon* is longitude, a false positive): silence with a
-   `debian/clipcl.lintian-overrides` entry or re-word the man page;
-   the gate is `-I --pedantic` **clean**, so the info tag counts too.
-2. Rebuild and re-run lintian to clean; confirm the symbols file is
-   still accepted.
-3. Install test — **blocked on tooling, decision pending**: this box
-   has none of schroot, pbuilder, pisces, sbuild, cowdancer or
-   debootstrap; `autopkgtest` itself is present but needs a testbed
-   backend (schroot, lxc, qemu or ssh). Options: (a) install
-   schroot + debootstrap here (needs the user's sudo), (b) run the
-   test on `debiantest` (10.42.0.89) when it returns, (c) `dpkg -i`
-   the four packages on this PC, or (d) defer with a note in the
-   changelog/TODO. The `.deb`s are installable-shaped (contents and
-   Depends verified above), so this is the last untested step.
-4. After the gate: update this section to done; P11 (geovision
-   integration) is then the only phase left.
+- The `clipcl` stanza's description wrapped a line starting ` ...).`
+  (policy 5.6.13 allows only a bare ` .` paragraph separator); the
+  paragraph is re-wrapped, text unchanged.
+- `typo-in-manual-page lon long` (`doc/clipcl.1`'s "(lat, lon)" —
+  longitude, a false positive) is overridden in the new
+  `debian/clipcl.lintian-overrides` with the same pattern gmtsar-
+  core, netcdf-bin, nco, liburi-perl and libimage-exiftool-perl use
+  for this tag: `typo-in-manual-page lon long [usr/share/man/man1/*]`.
+  Lesson recorded the hard way: lintian glob-matches the override
+  pattern against the whole hint context, `info [file:line]`, so a
+  bare `lon long` pattern never matches (it surfaced as
+  `mismatched-override` + "1 unused override"); confirmed with
+  `match_glob` from `Lintian::Util` before rebuilding. And the
+  override's comment goes through spellintian
+  (`spelling-in-override-comment`), so the comment must not contain
+  the word "lon" either.
+
+`lintian -I --pedantic` on the `.changes` is silent (exit 0), and
+each of the four real packages is clean individually. The two
+automatic `-dbgsym` companions carry the universal
+`cannot-check-whether-usr-share-doc-symlink-points-to-foreign-
+package` info tag when lintian is pointed at them directly — the
+same tag hypersigma's dbgsyms show — and it does not surface through
+the `.changes` gate. Symbols still accepted at build time; the
+build-time ABI check still prints `clipcl 0.1.0 ABI 0`.
+
+**Install-layout test — found and fixed a real bug (2026-12-23).**
+While the formal chroot install test waits on tooling, the four
+`.deb`s were extracted the way `dpkg -i` would (`dpkg-deb -x`;
+layout verified file by file against the `.install` lists) and
+everything was run from the extracted tree: `clipcl selftest` OK;
+the installed-layout Python module imports and its pytest suite
+passes (9 passed, 4 skipped); a C program builds against
+`libclipcl-dev` through `pkg-config --define-variable=prefix=...`;
+the CMake consumer builds through `find_package`. The CMake consumer
+**failed on `find_package(clipcl 0.1 REQUIRED)`**: the package
+installed `clipcl-config.cmake` (lowercase form) beside
+`clipclConfigVersion.cmake` (canonical form), and CMake derives the
+version-file name from the config file's naming scheme, so the
+version check read "version: unknown" and rejected the package —
+reproduced and isolated with three pairing experiments plus the
+version file in isolation (`COMPATIBLE=TRUE`, so the version file
+itself was fine). The P8 verification used an unversioned
+`find_package`, which never reads the version file, which is why it
+passed then. Fixed in `CMakeLists.txt` and `cmake/`: the config is
+generated and installed as the canonical `clipclConfig.cmake` beside
+`clipclConfigVersion.cmake` — the pair hypersigma ships. After the
+fix, from a fresh extraction: versioned **and** unversioned
+`find_package` both configure, build and run
+(`libclipcl 0.1.0, ABI 0`); CLI, Python and pkg-config checks all
+pass. `debian/tests/cmake-program` requests `clipcl 0.1`, so this
+bug would have failed the autopkgtest on a clean testbed.
+
+**Remaining for P10:** the formal install test only — **blocked on
+tooling, decision pending**: this box has none of schroot, pbuilder,
+pisces, sbuild, cowdancer or debootstrap; `autopkgtest` itself is
+present but needs a testbed backend (schroot, lxc, qemu or ssh).
+Options: (a) install schroot + debootstrap here (needs the user's
+sudo), (b) run the test on `debiantest` (10.42.0.89) when it
+returns, (c) `dpkg -i` the four packages on this PC, or (d) defer
+with a note. What the formal test would add beyond the install-
+layout test above: dpkg's own dependency resolution and the
+maintainer scripts (`python3-clipcl`'s postinst/prerm bytecompile).
+After it: P11 (geovision integration) is the only phase left.
 
 **`.gitignore` rewrite + untrack (2026-12-23, committed `9ab0ea5`).**
 The first packaging commit had swept in 427 build artifacts: the
