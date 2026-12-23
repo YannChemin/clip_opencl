@@ -330,8 +330,116 @@ Local: `ctest` 12/12 (auto/igpu) and 12/12 (pocl-forced); the 13 pytest
 tests pass; `tools/bench.c`, `tools/bench_sweep.sh` and the touched
 sources are clang-format clean (the pre-existing P1 test sources are
 still unformatted on purpose). No commits: the user commits.
-Next: **P10** (the `dgpu`/rusticl sweep column folds in when the server
-returns).
+Next: **P10** (in progress, below; the `dgpu`/rusticl sweep column
+folds in when the server returns).
+
+**P10 Packaging — in progress (2026-12-23).** The `debian/` tree
+mirrors `~/dev/hypersigma_opencl/debian` (same four-package shape,
+CMake + debhelper-compat 13 + `--with python3`, `Testsuite:
+autopkgtest`, Unlicense), minus the GRASS-specific pieces (no
+`GRASS_PREFIX` logic, no `grass:Depends`, no RUNPATH overrides). The
+14 tracked files:
+
+- `control`: `libclipcl0` (libs, Multi-Arch same, Recommends
+  `intel-opencl-icd | mesa-opencl-icd | pocl-opencl-icd |
+  opencl-icd`), `libclipcl-dev` (libdevel, same, depends
+  `libclipcl0 (= ${binary:Version})`), `clipcl` (science, foreign),
+  `python3-clipcl` (python, **all** — the module is pure ctypes over
+  the installed library, no C build, so no `python3-dev` build-dep).
+  Build-Depends: debhelper-compat (= 13), cmake, ocl-icd-opencl-dev |
+  opencl-dev, opencl-c-headers, libgdal-dev, libcurl4-gnutls-dev |
+  libcurl-dev, pkgconf, dh-python, python3-all, python3-numpy.
+  Standards-Version 4.7.2, Rules-Requires-Root: no.
+- `rules`: `dh $@ --buildsystem=cmake --with python3`;
+  `override_dh_auto_test` loads the freshly built library through the
+  module's `CLIPCL_LIBRARY` env var (the same hook hypersigma uses)
+  and prints the version + ABI — passes at build time
+  (`clipcl 0.1.0 ABI 0`). No OpenCL device needed to build.
+- `libclipcl0.symbols`: the 26 exported `clipcl_*` symbols, all
+  `@Base 0.1.0` (generated with `dpkg-gensymbols -e` against
+  `build/libclipcl.so.0.1.0`) plus `* Build-Depends-Package:
+  libclipcl-dev`; the build's `dh_makeshlibs` accepts it without a
+  mismatch warning.
+- The four `.install` files use `usr/lib/*/` globs: in a Debian build
+  `GNUInstallDirs` resolves to the multiarch libdir
+  (`lib/x86_64-linux-gnu`) — confirmed from hypersigma's Debian-build
+  cache and `dpkg -L libhscl0`. `python3-clipcl.install` installs
+  `python/clipcl` into `usr/lib/python3/dist-packages/`; `dh_python3`
+  strips bytecode (hypersigma's package ships `.py` only; ours does
+  too, verified in the built `.deb`).
+- `tests/`: four autopkgtests, all on PoCL (the testbed has no GPU)
+  and all weights-less (checkpoints are **not** packaged — `selftest`
+  SKIPs missing-model checks, the pytest suite skips what needs
+  them): a superficial CLI test (`clipcl --version && clipcl info
+  --json && clipcl selftest`), `python-module` (runs
+  `$OLDPWD/python/tests` from `$AUTOPKGTEST_TMP` against the
+  installed module), and `c-program` / `cmake-program` against
+  `libclipcl-dev` (`pkg-config --cflags --libs clipcl` and
+  `find_package(clipcl 0.1 REQUIRED)` / `clipcl::clipcl`). The last
+  two are scripts, not `Test-Command`s: autopkgtest's control parser
+  takes the `#` of an inline `#include` for a comment and cuts the
+  command there (the hypersigma lesson). The weights-less behaviour
+  was verified on this PC before packaging (empty `CLIPCL_MODELS`):
+  CLI exits 0 with `selftest: OK`, pytest **9 passed, 4 skipped**.
+- `changelog` `clipcl (0.1.0) unstable; urgency=medium` (initial
+  release), `source/format` `3.0 (native)`, `copyright` Unlicense
+  with a Comment that the checkpoints (OpenAI CLIP, GeoCLIP MIT,
+  StreetCLIP CC-BY-NC-4.0) are fetched on first use and never
+  shipped.
+
+`dpkg-buildpackage -us -uc -b` → **exit 0**: the four `.deb`s plus
+automatic `-dbgsym` companions, `.changes` and `.buildinfo`, in
+`/home/yann/dev/` (outside the repo). Package contents verified:
+`libclipcl0` ships `libclipcl.so.0.1.0` + the SONAME symlink under
+`/usr/lib/x86_64-linux-gnu/`; `libclipcl-dev` the header, `clipcl.pc`,
+the four `cmake/clipcl` files, man 3 and the linker `.so`; `clipcl`
+the binary + man 1. Resolved Depends are right: `clipcl` →
+`libclipcl0 (>= 0.1.0)`, `libgdal36`; `libclipcl0` →
+`libcurl3t64-gnutls`, `ocl-icd-libopencl1 | libopencl1`. The only
+build noise is the benign `libc6` usr-is-merged shlibdeps diversion
+notice and the standard unused-`CMAKE_EXPORT_NO_PACKAGE_REGISTRY`
+CMake note.
+
+**Remaining for P10:**
+
+1. `lintian -I --pedantic` on the `.changes` currently reports one
+   error: `clipcl: description-contains-invalid-control-statement
+   line 3` — the `clipcl` stanza's description wraps a line starting
+   ` ...).` (the tail of "(JPEG, PNG, GeoTIFF, ...)"); policy 5.6.13
+   allows only a bare ` .` paragraph separator, nothing after it on
+   the line. Fix: re-wrap that description so no line starts with a
+   dot (the text itself is fine). Plus one info tag,
+   `typo-in-manual-page lon long` (`doc/clipcl.1`: "(lat, lon)" —
+   *lon* is longitude, a false positive): silence with a
+   `debian/clipcl.lintian-overrides` entry or re-word the man page;
+   the gate is `-I --pedantic` **clean**, so the info tag counts too.
+2. Rebuild and re-run lintian to clean; confirm the symbols file is
+   still accepted.
+3. Install test — **blocked on tooling, decision pending**: this box
+   has none of schroot, pbuilder, pisces, sbuild, cowdancer or
+   debootstrap; `autopkgtest` itself is present but needs a testbed
+   backend (schroot, lxc, qemu or ssh). Options: (a) install
+   schroot + debootstrap here (needs the user's sudo), (b) run the
+   test on `debiantest` (10.42.0.89) when it returns, (c) `dpkg -i`
+   the four packages on this PC, or (d) defer with a note in the
+   changelog/TODO. The `.deb`s are installable-shaped (contents and
+   Depends verified above), so this is the last untested step.
+4. After the gate: update this section to done; P11 (geovision
+   integration) is then the only phase left.
+
+**`.gitignore` rewrite + untrack (2026-12-23, committed `9ab0ea5`).**
+The first packaging commit had swept in 427 build artifacts: the
+whole `obj-x86_64-linux-gnu/` CMake tree, `debian/tmp/`, the four
+`debian/<pkg>/` staging trees, `debian/.debhelper/`, `debian/files`,
+`*.substvars` and `*.debhelper`. `.gitignore` now mirrors
+hypersigma's, closing the gaps hypersigma itself has
+(`debian/*.debhelper`, `debian/*.debhelper.log`), and adds
+`/obj-*/`, `*.o`, `*.so*`, `*.deb`/`*.changes`/`*.buildinfo` and the
+clipcl weight extensions `*.safetensors`, `*.pth`, `*.bin`, `*.part`
+(exactly what `clipcl fetch` writes, including the `.part` resume
+temp of `src/download.c`). The staged files were untracked with
+`git rm -r --cached` (disk untouched); `debian/` now tracks exactly
+the 14 real files above.
 
 ## 0. Scope
 
