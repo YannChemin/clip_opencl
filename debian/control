@@ -1,0 +1,79 @@
+Source: clipcl
+Section: science
+Priority: optional
+Maintainer: Yann Chemin <dr.yann.chemin@gmail.com>
+Build-Depends: debhelper-compat (= 13),
+               cmake,
+               ocl-icd-opencl-dev | opencl-dev,
+               opencl-c-headers,
+               libgdal-dev,
+               libcurl4-gnutls-dev | libcurl-dev,
+               pkgconf,
+               dh-python,
+               python3-all,
+               python3-numpy
+Standards-Version: 4.7.2
+Rules-Requires-Root: no
+Homepage: https://github.com/YannChemin/clip_opencl
+Vcs-Git: https://github.com/YannChemin/clip_opencl.git
+Vcs-Browser: https://github.com/YannChemin/clip_opencl
+Testsuite: autopkgtest
+
+Package: libclipcl0
+Section: libs
+Architecture: any
+Multi-Arch: same
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Recommends: intel-opencl-icd | mesa-opencl-icd | pocl-opencl-icd | opencl-icd
+Description: CLIP, GeoCLIP and StreetCLIP on OpenCL - shared library
+ libclipcl runs CLIP ViT-L/14, GeoCLIP and StreetCLIP on any OpenCL 1.2
+ device: integrated, discrete and external GPUs, and CPUs through PoCL.
+ It computes image and text embeddings, ranks zero-shot labels and
+ geolocates a photo against the 100 000-point GPS gallery, without
+ PyTorch, transformers, CUDA or Python at run time. Images are plain
+ photographs decoded by the caller: the library is decoder-free.
+ .
+ No PyTorch and no Python are needed at run time. The model checkpoints
+ are not shipped; clipcl fetch downloads them on first use.
+ .
+ This package contains the shared library.
+
+Package: libclipcl-dev
+Section: libdevel
+Architecture: any
+Multi-Arch: same
+Depends: libclipcl0 (= ${binary:Version}), ${misc:Depends}
+Description: CLIP, GeoCLIP and StreetCLIP on OpenCL - development files
+ libclipcl runs CLIP ViT-L/14, GeoCLIP and StreetCLIP on any OpenCL 1.2
+ device and returns image and text embeddings, zero-shot label rankings
+ and GPS geolocation of a photo.
+ .
+ This package contains the header, the pkg-config file, the CMake
+ package configuration (target clipcl::clipcl) and the libclipcl(3)
+ manual page.
+
+Package: clipcl
+Section: science
+Architecture: any
+Multi-Arch: foreign
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Description: CLIP, GeoCLIP and StreetCLIP on OpenCL - command-line tool
+ clipcl geolocates photos, ranks zero-shot labels and dumps CLIP
+ embeddings with OpenCL. Images are any GDAL raster (JPEG, PNG, GeoTIFF,
+ ...). The model checkpoints are not included; clipcl fetch downloads
+ them on first use. StreetCLIP is CC-BY-NC-4.0: optional, never required.
+
+Package: python3-clipcl
+Section: python
+Architecture: all
+Depends: libclipcl0 (= ${binary:Version}),
+         python3-numpy, ${python3:Depends}, ${misc:Depends}
+Description: CLIP, GeoCLIP and StreetCLIP on OpenCL - Python module
+ libclipcl runs CLIP ViT-L/14, GeoCLIP and StreetCLIP on any OpenCL 1.2
+ device and returns image and text embeddings, zero-shot label rankings
+ and GPS geolocation of a photo.
+ .
+ This package contains the Python 3 module clipcl, which calls the
+ library through ctypes: no PyTorch is needed. It takes photos as numpy
+ arrays and texts as strings, and returns Python objects and numpy
+ arrays. The model checkpoints are not included.

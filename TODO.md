@@ -315,10 +315,16 @@ come back (above). Tables and the full reading are in `doc/performance.md`.
   (`gemm_cpu_t` 62% at 99.5, `attention_cpu` 35% at 7.3 GFLOP/s — the cpu
   dispatch confirmed). fp16-vs-fp32 on the cpu is inconclusive here
   (inside the noise); on the idle server it was slower.
-- A library improvement is proposed but **not** made (the user's call):
-  make a forced `--profile cpu` prefer a CPU device when no `--device` is
-  given, so the profile matches the obvious intent. It is a behaviour
-  change to device selection, so it is left alone for now.
+- The library improvement proposed above has now been **made**
+  (2026-12-23, user go-ahead): a forced `--profile cpu` prefers a CPU
+  device when no `--device` is given (`prefer_cpu` in `ocl_init` →
+  stable-partition of the CPU devices to the front in
+  `list_candidates`), so the profile matches the obvious intent. GPU
+  stays the default for every other profile; on a machine with no GPU it
+  is a no-op (no CPU device, falls back to the GPU); an explicit
+  `--device`/`P:D` always wins. Man page updated (`--device`,
+  `CLIPCL_PROFILE`). `ctest` 12/12, clang-format clean. The
+  `bench_sweep.sh` `--device pocl` pin stays valid (now belt-and-braces).
 
 Local: `ctest` 12/12 (auto/igpu) and 12/12 (pocl-forced); the 13 pytest
 tests pass; `tools/bench.c`, `tools/bench_sweep.sh` and the touched
