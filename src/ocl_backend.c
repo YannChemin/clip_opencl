@@ -95,13 +95,17 @@ static int contains_nocase(const char *hay, const char *needle)
 struct candidate {
     cl_platform_id platform;
     cl_device_id device;
+    cl_device_type type;
 };
 
 /* Candidate devices for a selector, in the order they are tried: "P:D"
  * names one device; a name substring every device whose platform or
  * device name contains it ("pocl" also matches PoCL's platform name);
- * an empty selector every GPU, then every other device. */
-static int list_candidates(const char *sel, struct candidate *out, int max)
+ * an empty selector every GPU, then every other device. With prefer_cpu
+ * the CPU devices are moved to the front (stable), so a forced cpu
+ * profile lands on a CPU device even when a GPU is also present. */
+static int list_candidates(const char *sel, int prefer_cpu,
+                           struct candidate *out, int max)
 {
     cl_platform_id platforms[16];
     cl_uint np = 0, p, d;
@@ -152,9 +156,27 @@ static int list_candidates(const char *sel, struct candidate *out, int max)
                 else if ((pass == 0) != ((type & CL_DEVICE_TYPE_GPU) != 0))
                     continue;
                 out[n].platform = platforms[p];
-                out[n++].device = devices[d];
+                out[n].device = devices[d];
+                out[n++].type = type;
             }
         }
+    }
+    if (prefer_cpu && n > 1) {
+        /* Stable-partition the CPU devices to the front so a forced cpu
+         * profile lands on a CPU device even when a GPU is present, while
+         * GPU stays the default for every other profile. The relative
+         * order of the CPU devices is preserved; with no CPU device the
+         * list is untouched and the GPU candidates keep their order. */
+        int w = 0, r;
+        for (r = 0; r < n; r++)
+            if (out[r].type & CL_DEVICE_TYPE_CPU) {
+                if (w != r) {
+                    struct candidate tmp = out[w];
+                    out[w] = out[r];
+                    out[r] = tmp;
+                }
+                w++;
+            }
     }
     return n;
 }
@@ -357,13 +379,19 @@ int ocl_init(struct ocl_backend *ocl, const char *sel, int arch, int fp16w,
 {
     struct candidate cand[32];
     char *log = NULL;
-    int n, i;
+    int n, i, prefer_cpu;
 
     memset(ocl, 0, sizeof(*ocl));
     if (sel && !*sel)
         sel = NULL;
     ocl->fp16w = fp16w;
-    n = list_candidates(sel, cand, 32);
+    /* A forced cpu profile means "run on the CPU": prefer a CPU device
+     * when the caller did not name one, rather than the first GPU that
+     * happens to build. GPU stays the default for every other profile,
+     * and on a machine without a GPU this changes nothing (the CPU
+     * device is already the only candidate). */
+    prefer_cpu = (arch == OCL_ARCH_CPU);
+    n = list_candidates(sel, prefer_cpu, cand, 32);
     if (n == 0) {
         if (err && errsz)
             snprintf(err, errsz,
