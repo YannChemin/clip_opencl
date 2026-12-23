@@ -334,6 +334,12 @@ still unformatted on purpose). No commits: the user commits.
 Next: **P10** (in progress, below; the `dgpu`/rusticl sweep column
 folds in when the server returns).
 
+**P10 done** (four packages, symbols, lintian clean, real schroot
+install test — below), **P11 done** (geovision's GeoCLIP and StreetCLIP
+run through python3-clipcl — below), and the **matchcl follow-up**
+(geovision's RoMa path off PyTorch; the global-search gap waits for a
+matching_opencl phase — below).
+
 **P10 Packaging — in progress (2026-12-23).** The `debian/` tree
 mirrors `~/dev/hypersigma_opencl/debian` (same four-package shape,
 CMake + debhelper-compat 13 + `--with python3`, `Testsuite:
@@ -537,6 +543,107 @@ clipcl weight extensions `*.safetensors`, `*.pth`, `*.bin`, `*.part`
 temp of `src/download.c`). The staged files were untracked with
 `git rm -r --cached` (disk untouched); `debian/` now tracks exactly
 the 14 real files above.
+
+**P11 Geovision integration — done (2026-12-23, item 16).** The
+changes live in `~/dev/MCP_geovision` — which is **not a git
+repository** (no `.git`), so this TODO commit is the only record:
+
+- `src/geovision/models.py`: `geoclip_predict` and `streetclip_rank`
+  run through `python3-clipcl` — detection is a guarded
+  `import clipcl` (the geovision venv has
+  `include-system-site-packages = true`, so the system package is
+  visible), PIL → HWC uint8 numpy, `Model.geolocate` / `Model.rank`,
+  and the `(Context, Model)` pair cached per process (the GPS gallery
+  stays on the library's disk cache). The output dicts keep shape and
+  rounding (candidates lat/lon 5, p 4; ranking top 10, p 4), so
+  `report.py` and the MCP server are untouched. `status()` reports
+  each kind via `_clipcl_kind_status` (module version, weights
+  `present/total`, advice naming the clipcl package); the
+  transformers / `~/dev/geo-clip` / clip-folder machinery is gone
+  (`_geoclip_src`, `_clip_candidates`, `_clip_check`, `_clip_dir`,
+  `_clip_rejected`, `_geoclip_advice`, `_hf_cached`, `HF_CACHE`,
+  `CLIP_REPO`, the two torch globals, and the now-unused
+  `os`/`sys`/`importlib` imports). `KNOWN_WEIGHTS` gained the
+  `geoclip` and `streetclip` entries ("clipcl (package,
+  ~/dev/clip_opencl; geovision calls it)"), so `inventory()` lists
+  them like flairhub/hypersigma.
+- `tests/conftest.py`: `TORCH_PATHS` drops `models.geoclip_predict`
+  and `models.streetclip_rank` — only `match._roma`/`match._roma_pairs`
+  remain (item 15, matchcl). `test_no_pytorch_at_run_time` asserts
+  the set exactly, so the drop was mandatory; its docstring followed.
+- `tests/geovision_test.py`: three fake-`clipcl`-module tests
+  (`monkeypatch.setitem(sys.modules, "clipcl", fake)`): the geoclip
+  ok-shape on the Kauai goldens plus the per-process cache check, the
+  streetclip top-10 ranking, and the unavailable path (weights
+  missing, then the module blocked entirely — no model may load).
+
+Verification: the suite runs **55/55** with torch, transformers and
+geoclip blocked for the whole run; `ruff format` clean on the three
+touched files (the six `ruff check` findings are pre-existing,
+outside this diff). On this PC with the real installed packages:
+Kauai top-5 — order and coordinates identical to the goldens,
+probabilities within 1e-3 (the fifth, 0.0526 against 0.0527 rounded,
+is inside the §6 tolerance); Nagasaki — Japan first at 0.9003;
+`status()` ready for both kinds (clipcl 0.1.0, weights 5/5 and 3/3);
+`inventory()` lists both.
+
+Item 16 is done. Item 19 (no PyTorch at run time) waited only on
+`match._roma` — that last step follows, with one design gap found on
+the way.
+
+**matchcl integration — geovision side done, the search waits for
+matching_opencl (2026-12-23, items 15 and 19).** `matchcl` 0.1.0
+(CLI + library) installed with all weights present (selftest 11/11);
+`python3-matchcl` — the module geovision imports, like `python3-clipcl`
+— was built but is not installed yet (the user's sudo). The geovision
+changes live in `~/dev/MCP_geovision` (not a git repository):
+
+- `src/geovision/match.py`: the PyTorch RoMa path (`_roma`, torch on
+  the CPU from ~/dev/RoMa) is gone — item 19's last runtime path.
+  `_roma_pairs` now runs RoMa through `python3-matchcl`: guarded
+  import, `weights_status("roma")` check (nothing fetched at run
+  time), the `(Context, Matcher)` pair cached per process
+  (`verbose=0`), the content-hash npz cache kept, and `matchcl.Error`
+  mapped to `RuntimeError` so `locate()` keeps reporting a structured
+  failure (with install advice on the `ImportError` path).
+- **The size gap (why this is not a straight swap):** matchcl matches
+  same-size images cell for cell — every run call, every matcher (the
+  GRASS addon's common-region design, ported standalone) — while
+  `locate()` pins a chip inside a larger reference: a global search.
+  Measured on this PC (igpu): ~9 s per match flat regardless of input
+  size (RoMa's DINOv2 coarse pass runs at a fixed 3×560×560,
+  `roma.c`), the matcher pins its tile size at the first run, so a
+  sliding-window search is dead at that cost. The user chose to build
+  the search in matching_opencl first (its TODO already sketches a
+  coarse downsampled pass). Until then `_roma_pairs` pre-checks
+  `q.shape == r.shape` and fails with the crop advice
+  (`gdal_translate -projwin`); same-size pairs work end to end. When
+  matchcl grows a search mode, geovision plugs into it in one branch.
+- `models.py`: `KNOWN_WEIGHTS` "roma" now names matchcl (package,
+  ~/dev/matching_opencl; geovision calls it); the `_COREG`
+  "(a standalone matchcl library is planned)" parenthetical became
+  "(or the matchcl package)" for the matchers geovision does not call
+  yet. `mcp_server.py`: the `locate_in_reference` method description
+  names the same-size constraint.
+- Tests: `conftest.TORCH_PATHS` emptied (item 19 achieved;
+  `test_no_pytorch_at_run_time` keeps it empty); four new tests — the
+  fake-module pair test (shape, per-process cache, content cache), the
+  size-mismatch pre-check (no model loads), the unavailable path
+  (weights missing; module absent), and the real end-to-end (a region
+  matched with itself at two geolocations, the 3 m offset reported;
+  skips without the module or the weights).
+
+Verification: the suite runs **59/59** with torch blocked and the
+module on `PYTHONPATH` (the extracted deb, since `python3-matchcl` is
+not installed); without it the real test skips and the suite stays
+green. The installed debs are one generation behind the matching_opencl
+source (the Dec 22 doubles change; `MATCHCL_ABI_VERSION` still 1 — a
+latent mismatch worth bumping there); the geovision wiring is identical
+across both generations. `ruff format` clean; the 9 `ruff check`
+findings in the touched files are pre-existing, outside the diff.
+
+Next: the matching_opencl search phase (the user's repo and plan);
+then geovision's one branch, and the `python3-matchcl` install.
 
 ## 0. Scope
 
