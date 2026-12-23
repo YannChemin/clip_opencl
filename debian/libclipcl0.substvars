@@ -1,3 +1,0 @@
-shlibs:Depends=libc6 (>= 2.38), libcurl3t64-gnutls (>= 7.16.2), ocl-icd-libopencl1 | libopencl-1.1-1 | libopencl1, ocl-icd-libopencl1 | libopencl1
-misc:Depends=
-misc:Pre-Depends=

@@ -1,7 +1,38 @@
+# Build
 build/
+/obj-*/
+*.o
+*.so
+*.so.*
+
+# Packaging output (see debian/): debhelper staging and control files.
+debian/.debhelper/
+debian/debhelper-build-stamp
+debian/files
+debian/*.substvars
+debian/*.debhelper
+debian/*.debhelper.log
+debian/clipcl/
+debian/libclipcl0/
+debian/libclipcl-dev/
+debian/python3-clipcl/
+debian/tmp/
+*.deb
+*.changes
+*.buildinfo
+
+# Python
+__pycache__/
+*.pyc
+
+# Model weights and partial downloads: fetched on first use, never committed
+*.safetensors
+*.pth
+*.bin
+*.part
+
+# Scratch
 /dist/
 /tmp/
-*.pyc
-__pycache__/
 /tmp-opencode/
 clipcl-bench-*/

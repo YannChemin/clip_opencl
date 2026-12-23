@@ -1,5 +1,0 @@
-debian/tmp/usr/include/clipcl.h
-debian/tmp/usr/lib/x86_64-linux-gnu/libclipcl.so
-debian/tmp/usr/lib/x86_64-linux-gnu/pkgconfig/clipcl.pc
-debian/tmp/usr/lib/x86_64-linux-gnu/cmake/clipcl/
-debian/tmp/usr/share/man/man3/libclipcl.3
