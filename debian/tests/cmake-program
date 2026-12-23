@@ -1,0 +1,23 @@
+#!/bin/sh
+# Build a C program against libclipcl-dev with find_package(), run it.
+# SPDX-License-Identifier: Unlicense
+set -e
+cd "$AUTOPKGTEST_TMP"
+cat >CMakeLists.txt <<'END'
+cmake_minimum_required(VERSION 3.16)
+project(t C)
+find_package(clipcl 0.1 REQUIRED)
+add_executable(t t.c)
+target_link_libraries(t PRIVATE clipcl::clipcl)
+END
+cat >t.c <<'END'
+#include <clipcl.h>
+
+int main(void)
+{
+    return clipcl_abi_version() != CLIPCL_ABI_VERSION;
+}
+END
+cmake -S . -B b
+cmake --build b
+./b/t

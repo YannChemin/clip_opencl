@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Unlicense
+# OpenCL runs on the CPU through PoCL, so the tests need no GPU. The
+# model checkpoints are not packaged: clipcl selftest skips the model
+# checks when they are missing, and the Python tests skip what needs
+# them.
+
+Test-Command: clipcl --version && clipcl info --json && clipcl selftest
+Depends: clipcl, pocl-opencl-icd
+Restrictions: allow-stderr, superficial
+
+Tests: python-module
+Depends: python3-clipcl, pocl-opencl-icd, python3-pytest, python3-numpy
+Restrictions: allow-stderr
+
+Tests: c-program
+Depends: libclipcl-dev, build-essential, pkgconf
+Restrictions: allow-stderr
+
+Tests: cmake-program
+Depends: libclipcl-dev, build-essential, cmake
+Restrictions: allow-stderr

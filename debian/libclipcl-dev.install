@@ -1,0 +1,5 @@
+usr/include/clipcl.h
+usr/lib/*/libclipcl.so
+usr/lib/*/pkgconfig/clipcl.pc
+usr/lib/*/cmake/clipcl/
+usr/share/man/man3/libclipcl.3
