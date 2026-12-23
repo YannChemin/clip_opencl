@@ -1,0 +1,19 @@
+Package: python3-clipcl
+Source: clipcl
+Version: 0.1.0
+Architecture: all
+Maintainer: Yann Chemin <dr.yann.chemin@gmail.com>
+Installed-Size: 35
+Depends: libclipcl0 (= 0.1.0), python3-numpy, python3:any
+Section: python
+Priority: optional
+Homepage: https://github.com/YannChemin/clip_opencl
+Description: CLIP, GeoCLIP and StreetCLIP on OpenCL - Python module
+ libclipcl runs CLIP ViT-L/14, GeoCLIP and StreetCLIP on any OpenCL 1.2
+ device and returns image and text embeddings, zero-shot label rankings
+ and GPS geolocation of a photo.
+ .
+ This package contains the Python 3 module clipcl, which calls the
+ library through ctypes: no PyTorch is needed. It takes photos as numpy
+ arrays and texts as strings, and returns Python objects and numpy
+ arrays. The model checkpoints are not included.

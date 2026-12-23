@@ -1,0 +1,9 @@
+f2b1f1fe5cbffe58bcd3da5fcddf75eb  usr/include/clipcl.h
+484ff03143b1f6a6f2cc7b5928bafb48  usr/lib/x86_64-linux-gnu/cmake/clipcl/clipcl-config.cmake
+4e0497de0050ec623ea725af0a82d495  usr/lib/x86_64-linux-gnu/cmake/clipcl/clipclConfigVersion.cmake
+25629c7fca6172d784aa9a0eb28b1aed  usr/lib/x86_64-linux-gnu/cmake/clipcl/clipclTargets-none.cmake
+3ee9e732241861fdb8d5af23c483e9dc  usr/lib/x86_64-linux-gnu/cmake/clipcl/clipclTargets.cmake
+87216d558fb0faaef34d6c0547432bea  usr/lib/x86_64-linux-gnu/pkgconfig/clipcl.pc
+c736418189c98fa753ad09072ace098b  usr/share/doc/libclipcl-dev/changelog.gz
+7b6ee268327c58a5caf6737a6d9a4480  usr/share/doc/libclipcl-dev/copyright
+b11a7c890f2668c5b249d99f66f7fa36  usr/share/man/man3/libclipcl.3.gz

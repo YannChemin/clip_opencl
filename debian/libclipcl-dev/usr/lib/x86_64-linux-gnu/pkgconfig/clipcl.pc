@@ -1,0 +1,9 @@
+prefix=/usr
+libdir=${prefix}/lib/x86_64-linux-gnu
+includedir=${prefix}/include
+
+Name: clipcl
+Description: CLIP ViT-L/14, GeoCLIP and StreetCLIP image geolocation with OpenCL
+Version: 0.1.0
+Libs: -L${libdir} -lclipcl
+Cflags: -I${includedir}

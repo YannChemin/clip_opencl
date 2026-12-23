@@ -1,0 +1,18 @@
+clipcl (0.1.0) unstable; urgency=medium
+
+  * Initial release: CLIP ViT-L/14, GeoCLIP and StreetCLIP image
+    geolocation on any OpenCL 1.2 device, without PyTorch, transformers,
+    CUDA or Python at run time. Image and text embeddings, zero-shot
+    label ranking and GPS geolocation of a photo against the 100 000-point
+    gallery.
+  * libclipcl(3) and clipcl(1) manual pages, pkg-config file and CMake
+    package configuration (find_package(clipcl), target clipcl::clipcl).
+  * Python 3 module clipcl through ctypes (new package python3-clipcl).
+  * Symbols file for libclipcl0.
+  * autopkgtest: command, Python module, and a C program and a CMake
+    program built against libclipcl-dev, on the CPU through PoCL.
+  * The model checkpoints are not shipped; clipcl fetch downloads them on
+    first use (CLIP, GeoCLIP and StreetCLIP under their own licences;
+    StreetCLIP is CC-BY-NC-4.0 and stays optional).
+
+ -- Yann Chemin <dr.yann.chemin@gmail.com>  Wed, 23 Dec 2026 10:40:00 +0100

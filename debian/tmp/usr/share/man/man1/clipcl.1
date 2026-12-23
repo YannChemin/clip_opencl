@@ -1,0 +1,290 @@
+.\" SPDX-License-Identifier: Unlicense
+.TH CLIPCL 1 "December 2026" "clipcl 0.1.0" "User Commands"
+.SH NAME
+clipcl \- geolocate photos and rank zero-shot labels with CLIP, GeoCLIP and
+StreetCLIP on OpenCL devices
+.SH SYNOPSIS
+.B clipcl
+.RB [ options ]
+.B geolocate
+.IR IMAGE ...
+.br
+.B clipcl
+.RB [ options ]
+.B rank
+.I IMAGE LABEL ...
+.br
+.B clipcl
+.RB [ options ]
+.B embed
+.RB [ \-\-text ]
+.IR ARG ...
+.br
+.B clipcl
+.RB [ options ]
+.B info
+.br
+.B clipcl
+.RB [ options ]
+.B fetch
+.RI [ KIND ...]
+.br
+.B clipcl
+.RB [ options ]
+.B selftest
+.SH DESCRIPTION
+.B clipcl
+runs three CLIP (ViT-L/14) models on any OpenCL 1.2 device: a GPU (Intel
+NEO, Mesa rusticl, ROCm), or a CPU through PoCL. It reads the published
+weights directly; neither Python nor PyTorch nor transformers is needed.
+.PP
+Three model kinds, named with
+.BR \-m :
+.TP
+.B clip
+openai/clip-vit-large-patch14: image and text embeddings at 224 px, and
+zero-shot label ranking.
+.TP
+.B geoclip
+GeoCLIP: the CLIP image embedding through three small heads, scored
+against a gallery of 100 000 GPS points; the answer is a list of
+(lat, lon) guesses with probabilities. No text side.
+.TP
+.B streetclip
+geolocal/StreetCLIP: the same CLIP at 336 px, fine-tuned for
+geolocalisation; embeddings and ranking, e.g. of country or city names.
+Licensed CC-BY-NC-4.0: optional, never required, never redistributed.
+.PP
+An IMAGE is any raster GDAL reads (JPEG, PNG, WebP, GeoTIFF, ...). The
+model sees a 224 px (336 for StreetCLIP) centre crop, resized and
+normalised exactly as the reference implementation does.
+.PP
+The weights are pinned by size and SHA-256 and live under the models root,
+.BR $CLIPCL_MODELS " or " $HOME/models
+(see
+.BR FILES ).
+Run
+.B clipcl fetch
+once while online; after that every run works offline. Gallery encodings
+are cached next to the GeoCLIP weights, keyed by the hashes of the
+location-encoder weights and of the gallery CSV.
+.PP
+Progress goes to the terminal, and to MetaMonitor
+(https://github.com/YannChemin/MetaMonitor) through a slot file when its
+spool folder exists.
+.SH COMMANDS
+.TP
+.BI "geolocate IMAGE..."
+GeoCLIP: the top-k (
+.BR \-k ,
+default 5) GPS guesses per photo, most probable first, one per line with
+the rank, the latitude, the longitude and the probability.
+A custom gallery CSV
+.RB ( \-g )
+is built (or read from its cache) before the first photo.
+.TP
+.BI "rank IMAGE LABEL..."
+Zero-shot ranking of 1 to 64 labels for one photo by
+.B clip
+or
+.BR streetclip :
+each label with its softmax probability, most probable first.
+.TP
+.BI "embed [\-text] ARG..."
+The 768-float embedding per IMAGE (or per text with
+.BR \-\-text ),
+as one line of space-separated values; the embeddings are L2-normalised.
+.TP
+.B info
+Version, device and profile, models root and how many weights of each
+kind are present.
+.TP
+.BI "fetch [KIND...]"
+Download the missing weights of each named kind, SHA-256 verified and
+resumable. Without kinds,
+.B clip
+and
+.B geoclip
+are fetched;
+.B streetclip
+only when named (CC-BY-NC-4.0). Big files are confirmed on the terminal
+unless
+.BR \-y .
+.TP
+.B selftest
+Version, device, then a load (and a small 8x8 embedding) of every model
+kind whose weights are present; exit 0 when all pass.
+.SH OPTIONS
+.SS Model and device
+.TP
+.BR \-m ", " \-\-model " \fIKIND\fR"
+.BR clip ,
+.B streetclip
+or
+.BR geoclip .
+Default:
+.B geoclip
+for
+.BR geolocate ,
+.B clip
+otherwise.
+.TP
+.BR \-d ", " \-\-device " \fISTRING\fR"
+Case-insensitive substring of the platform or device name
+.RB ( pocl ,
+.BR Iris ,
+.BR rusticl ),
+or
+.IB P : D
+platform and device indices. Default:
+.BR $CLIPCL_DEVICE ,
+else the first GPU that builds the kernels, else the first device that
+does. Exception: when the profile is forced to
+.B cpu
+and no device is named, a CPU device is preferred
+(see
+.BR \-p ).
+.TP
+.BR \-p ", " \-\-profile " \fIPROFILE\fR"
+.BR auto ,
+.BR cpu ,
+.BR igpu ,
+.B dgpu
+or
+.BR egpu ;
+see
+.BR $CLIPCL_PROFILE
+below.
+.TP
+.B \-\-precision \fIP\fR
+.B fp32
+(default) or
+.B fp16
+: GEMM weight matrices stored as half, arithmetic in single precision.
+The embeddings move by less than the validation tolerance.
+.SS Command input
+.TP
+.BR \-g ", " \-\-gallery " \fIFILE.csv\fR"
+geolocate: a custom
+.RB "LAT,LON"
+gallery with a header line instead of the 100 000-point default.
+.TP
+.BR \-k ", " \-\-top-k " \fIN\fR"
+geolocate: how many guesses per photo (default 5, up to the gallery
+size).
+.TP
+.B \-\-json
+JSON output: one object per photo (or per text), keys escaped. With
+.B info
+, one object for everything.
+.TP
+.B \-\-text
+embed: text embeddings of the arguments, not images.
+.SS Fetching
+.TP
+.BR \-n ", " \-\-no-download
+Never touch the network; missing files are reported (as
+.BR $CLIPCL_OFFLINE=1
+does).
+.TP
+.BR \-y ", " \-\-yes
+fetch: download everything missing, asking nothing.
+.SS Output
+.TP
+.BR \-v ", " \-\-verbose
+More messages
+.RB ( \-vv
+details,
+.B \-vvv
+per-kernel timing, as
+.BR $CLIPCL_PROFILE_KERNELS=1
+does).
+.TP
+.BR \-q ", " \-\-quiet
+No messages and no progress.
+.TP
+.BR \-V ", " \-\-version
+Print the version of the command and of the library.
+.TP
+.BR \-h ", " \-\-help
+Usage.
+.SH ENVIRONMENT
+.TP
+.B CLIPCL_MODELS
+Models root (default
+.BR $HOME/models ).
+.TP
+.B CLIPCL_DEVICE
+Default device selection, as
+.BR \-d .
+.TP
+.B CLIPCL_PROFILE
+Default profile:
+.BR auto ,
+.BR cpu ,
+.BR igpu ,
+.B dgpu
+or
+.BR egpu .
+A forced profile that cannot run fails loudly; there is no silent
+fallback. When
+.B cpu
+is forced and no device is named
+(.BR $CLIPCL_DEVICE ),
+a CPU device is preferred over a GPU, so the cpu profile really runs on
+the CPU; on a machine with no CPU OpenCL device it falls back to a GPU.
+The GPU stays the default for every other profile.
+.TP
+.B CLIPCL_OFFLINE
+Set to 1: never touch the network.
+.TP
+.B CLIPCL_PROFILE_KERNELS
+Set to 1: print per-kernel calls, event and wall time, GFLOP/s and GB/s
+at exit.
+.TP
+.B METAMONITOR_SPOOL
+Where the progress slot
+.BI clipcl- COMMAND - PID
+is written (default
+.BR $XDG_RUNTIME_DIR/metamonitor/slots ).
+.SH FILES
+Under the models root:
+.PP
+.nf
+.in +4
+geoclip/clip-vit-large-patch14/model.safetensors  vocab.json  merges.txt
+geoclip/image_encoder_mlp_weights.pth     (GeoCLIP)
+geoclip/location_encoder_weights.pth      (GeoCLIP)
+geoclip/logit_scale_weights.pth           (GeoCLIP)
+geoclip/coordinates_100K.csv              (GeoCLIP gallery)
+geoclip/gallery-<hash>.bin                (gallery cache, written here)
+streetclip/pytorch_model.bin  vocab.json  merges.txt
+.in -4
+.fi
+.PP
+Downloads resume as
+.IR FILE.part ;
+a file that does not verify its SHA-256 is kept aside as
+.IR FILE.corrupt ,
+never deleted.
+.SH EXIT STATUS
+0 on success; 1 when an argument is wrong, a model cannot be loaded, or
+one of the photos fails (which one is named on stderr).
+.SH EXAMPLES
+.nf
+clipcl fetch
+clipcl geolocate Kauai.png
+clipcl geolocate -k 20 --json Kauai.png | jq .top
+clipcl rank -m streetclip nagasaki.jpg Japan China Vietnam
+clipcl rank "photo.jpg" "a photo of a beach" "a photo of a city"
+clipcl embed --json photo.jpg | jq '.embedding | length'
+clipcl geolocate -g ~/GISDATA/places.csv photo.jpg
+clipcl info --json
+clipcl selftest
+.fi
+.SH "SEE ALSO"
+.BR libclipcl (3),
+the
+.B clipcl
+repository README for the validation against the reference
+implementations.
