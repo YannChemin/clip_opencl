@@ -456,17 +456,73 @@ fix, from a fresh extraction: versioned **and** unversioned
 pass. `debian/tests/cmake-program` requests `clipcl 0.1`, so this
 bug would have failed the autopkgtest on a clean testbed.
 
-**Remaining for P10:** the formal install test only — **blocked on
-tooling, decision pending**: this box has none of schroot, pbuilder,
-pisces, sbuild, cowdancer or debootstrap; `autopkgtest` itself is
-present but needs a testbed backend (schroot, lxc, qemu or ssh).
-Options: (a) install schroot + debootstrap here (needs the user's
-sudo), (b) run the test on `debiantest` (10.42.0.89) when it
-returns, (c) `dpkg -i` the four packages on this PC, or (d) defer
-with a note. What the formal test would add beyond the install-
-layout test above: dpkg's own dependency resolution and the
-maintainer scripts (`python3-clipcl`'s postinst/prerm bytecompile).
-After it: P11 (geovision integration) is the only phase left.
+**Formal install test — passed (2026-12-23).** The tooling was built
+on this PC (none of it was present before): `debootstrap` trixie into
+`/srv/chroot/clipcl-test` plus a `[clipcl-test]` stanza in
+`/etc/schroot/schroot.conf`, then real `autopkgtest` from the repo
+against the schroot backend (`autopkgtest
+../clipcl_0.1.0_amd64.changes -- schroot clipcl-test`). Four
+schroot lessons, each one costing a debugging round:
+
+- Omitting `type=` defaults to `plain`: no setup scripts run (no
+  `/proc`, no `/home` bind — the "Failed to change to directory" cwd
+  error) and no union facet, so `union-type` fell through to the
+  userdata key validator ("not a permitted name"). Fixed with
+  `type=directory`.
+- `union-type=overlayfs` fails at mount time: the kernel registers
+  overlayfs as `overlay`, and schroot's `10mount` passes the value
+  verbatim to `mount -t` ("unknown filesystem type 'overlayfs'");
+  its `overlayfs` branch also omits the mandatory `workdir`. The
+  correct value is `union-type=overlay` (accepted by the union
+  facet; `10mount`'s `overlay` branch creates `upper/` + `work/`).
+  Host is ext4, so kernel overlayfs works.
+- With `union-type` set, sessions are overlay-ephemeral: apt state
+  and installs are discarded between sessions, so update + install +
+  tests must live in one session — exactly what
+  `autopkgtest-virt-schroot` does (it aborts only for
+  `type=directory` without a union-type).
+- `root-users=yann` plus the setuid schroot binary means
+  `schroot --user=root` yields a root session without sudo; the
+  autopkgtest backend keys its `root-on-testbed` capability off the
+  same setting.
+
+**autopkgtest results.** Run 1: `command1`, `c-program`,
+`cmake-program` PASS; `python-module` FAIL (exit 1). Cause:
+`_kauai()`/`_nagasaki()` in `python/tests/clipcl_test.py` imported
+PIL *before* the "photo missing → skip" check, and the testbed has
+no python3-pil (it is in no Depends) → `ModuleNotFoundError`
+instead of a skip. Fixed: check the file first, then import PIL
+under `try/except ImportError → None`. Host behaviour unchanged
+(PIL present there): 13/13 pass. Run 2: **all four PASS**
+(`command1` superficial, `python-module`, `c-program`,
+`cmake-program`). `cmake-program` requests `clipcl 0.1`, so the
+canonical-config fix is confirmed on a pristine testbed too. The
+testbed runs as root with `HOME=/root`, so no weights/photos are
+visible and the model checks skip as designed.
+
+**Host install (bonus — the real dpkg).** The first
+`sudo apt install ./…deb` errored with "Unsatisfied dependencies:
+clipcl : Depends: libclipcl0 (>= 0.1.0) but it is not installed" —
+not a packaging problem: `dpkg.log` shows all four reached `status
+installed`, then the transaction was interrupted inside the man-db
+trigger (`trigproc man-db` → `half-configured`, log ends there),
+leaving the system in a broken state that apt then refused to build
+on. `sudo apt install --fix-broken` (with the four local debs)
+completed cleanly: all four `Setting up`, both triggers processed.
+The "_apt couldn't access the file, download performed unsandboxed
+as root" notice is benign (local debs outside a repo). Verified
+post-install: `clipcl 0.1.0 (libclipcl ABI 0)`; `clipcl info`
+auto-selects **igpu** on the Iris Xe and finds all weights (clip
+3/3, geoclip 5/5, streetclip 3/3); the Python module imports and
+lists both OpenCL platforms; `python3-clipcl`'s postinst bytecompile
+ran (pycache on disk, not in the package, per `dh_python3` design);
+dpkg state all `ii`.
+
+**P10 gate — complete:** four packages, symbols file, autopkgtest
+(4/4 on a pristine trixie schroot), lintian `-I --pedantic` clean,
+schroot install test. Uncommitted with this record:
+`python/tests/clipcl_test.py` (the PIL-skip fix). Next: **P11**
+(geovision integration) — the only phase left.
 
 **`.gitignore` rewrite + untrack (2026-12-23, committed `9ab0ea5`).**
 The first packaging commit had swept in 427 build artifacts: the

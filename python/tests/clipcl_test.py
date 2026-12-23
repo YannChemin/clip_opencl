@@ -67,21 +67,25 @@ def _weights(kind: str) -> bool:
 
 def _kauai() -> np.ndarray | None:
     """The Kauai photo as HWC uint8, or None (and the check skips)."""
-    from PIL import Image
-
     path = os.environ.get("CLIPCL_TEST_KAUAI") or str(
         Path.home() / "dev/geo-clip/geoclip/images/Kauai.png"
     )
     if not Path(path).is_file():
         return None
+    try:
+        from PIL import Image
+    except ImportError:  # e.g. the autopkgtest testbed: no Pillow
+        return None
     return np.asarray(Image.open(path).convert("RGB"))
 
 
 def _nagasaki() -> np.ndarray | None:
-    from PIL import Image
-
     path = Path(clipcl.default_models_dir()) / "streetclip" / "nagasaki.jpg"
     if not path.is_file():
+        return None
+    try:
+        from PIL import Image
+    except ImportError:  # e.g. the autopkgtest testbed: no Pillow
         return None
     return np.asarray(Image.open(path).convert("RGB"))
 
