@@ -59,9 +59,10 @@ Multi-Arch: foreign
 Depends: ${shlibs:Depends}, ${misc:Depends}
 Description: CLIP, GeoCLIP and StreetCLIP on OpenCL - command-line tool
  clipcl geolocates photos, ranks zero-shot labels and dumps CLIP
- embeddings with OpenCL. Images are any GDAL raster (JPEG, PNG, GeoTIFF,
- ...). The model checkpoints are not included; clipcl fetch downloads
- them on first use. StreetCLIP is CC-BY-NC-4.0: optional, never required.
+ embeddings with OpenCL. Images are any GDAL raster (JPEG, PNG,
+ GeoTIFF, ...). The model checkpoints are not included; clipcl fetch
+ downloads them on first use. StreetCLIP is CC-BY-NC-4.0: optional,
+ never required.
 
 Package: python3-clipcl
 Section: python

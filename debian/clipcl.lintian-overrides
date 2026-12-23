@@ -1,0 +1,5 @@
+# False positive, as in several other packages: the GeoCLIP answer in
+# clipcl(1) is a list of latitude/longitude/probability triples, and
+# the man page uses the conventional geolocation abbreviation for
+# longitude, which the spell checker reads as a typo.
+clipcl: typo-in-manual-page lon long [usr/share/man/man1/*]
