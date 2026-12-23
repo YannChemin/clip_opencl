@@ -139,7 +139,11 @@ or
 platform and device indices. Default:
 .BR $CLIPCL_DEVICE ,
 else the first GPU that builds the kernels, else the first device that
-does.
+does. Exception: when the profile is forced to
+.B cpu
+and no device is named, a CPU device is preferred
+(see
+.BR \-p ).
 .TP
 .BR \-p ", " \-\-profile " \fIPROFILE\fR"
 .BR auto ,
@@ -223,7 +227,13 @@ Default profile:
 or
 .BR egpu .
 A forced profile that cannot run fails loudly; there is no silent
-fallback.
+fallback. When
+.B cpu
+is forced and no device is named
+(.BR $CLIPCL_DEVICE ),
+a CPU device is preferred over a GPU, so the cpu profile really runs on
+the CPU; on a machine with no CPU OpenCL device it falls back to a GPU.
+The GPU stays the default for every other profile.
 .TP
 .B CLIPCL_OFFLINE
 Set to 1: never touch the network.
