@@ -439,6 +439,7 @@ void ocl_free(struct ocl_backend *ocl)
         clReleaseMemObject(ocl->staging);
     }
     G_free(ocl->half_bufs);
+    G_free(ocl->live);
     if (ocl->program_h)
         clReleaseProgram(ocl->program_h);
     if (ocl->program)
@@ -457,6 +458,13 @@ cl_mem ocl_alloc(struct ocl_backend *ocl, size_t n, const char *what)
 
     if (n == 0)
         n = 4;
+    /* Room to record the buffer first: nothing can fail after it exists. */
+    if (ocl->n_live == ocl->cap_live) {
+        int cap = ocl->cap_live ? 2 * ocl->cap_live : 1024;
+
+        ocl->live = G_realloc(ocl->live, cap * sizeof(*ocl->live));
+        ocl->cap_live = cap;
+    }
     if (n > ocl->max_alloc)
         G_fatal_error(
             _("OpenCL: buffer <%s> needs %lu MiB, more than the device "
@@ -473,7 +481,10 @@ cl_mem ocl_alloc(struct ocl_backend *ocl, size_t n, const char *what)
         n, NULL, &err);
     if (err != CL_SUCCESS)
         G_fatal_error(_("OpenCL: allocating %lu MiB for <%s> failed: %s"),
-                      (unsigned long)(n >> 20), what, ocl_errstr(err));
+                      (unsigned long)((n + (1 << 20) - 1) >> 20), what,
+                      ocl_errstr(err));
+    ocl->live[ocl->n_live].m = m;
+    ocl->live[ocl->n_live++].call = ocl->call;
     return m;
 }
 
@@ -502,13 +513,24 @@ static void *staging(struct ocl_backend *ocl, size_t n)
                                 NULL, NULL);
         clFinish(ocl->queue);
         clReleaseMemObject(ocl->staging);
+        /* Nothing dangling if what follows fails. */
+        ocl->staging = NULL;
+        ocl->staging_ptr = NULL;
+        ocl->staging_size = 0;
     }
     ocl->staging = clCreateBuffer(
         ocl->context, CL_MEM_READ_WRITE | CL_MEM_ALLOC_HOST_PTR, n, NULL, &err);
+    if (err != CL_SUCCESS)
+        ocl->staging = NULL;
     ocl_check(err, "clCreateBuffer (staging)");
     ocl->staging_ptr = clEnqueueMapBuffer(ocl->queue, ocl->staging, CL_TRUE,
                                           CL_MAP_READ | CL_MAP_WRITE, 0, n, 0,
                                           NULL, NULL, &err);
+    if (err != CL_SUCCESS) {
+        clReleaseMemObject(ocl->staging);
+        ocl->staging = NULL;
+        ocl->staging_ptr = NULL;
+    }
     ocl_check(err, "clEnqueueMapBuffer (staging)");
     ocl->staging_size = n;
     return ocl->staging_ptr;
@@ -677,7 +699,37 @@ void ocl_release(struct ocl_backend *ocl, cl_mem *m)
                 ocl->half_bufs[i] = ocl->half_bufs[--ocl->n_half_bufs];
                 break;
             }
+        /* From the end: short-lived buffers are the last ones. */
+        for (i = ocl->n_live - 1; i >= 0; i--)
+            if (ocl->live[i].m == *m) {
+                ocl->live[i] = ocl->live[--ocl->n_live];
+                break;
+            }
         clReleaseMemObject(*m);
         *m = NULL;
     }
+}
+
+void ocl_keep(struct ocl_backend *ocl, cl_mem m)
+{
+    int i;
+
+    for (i = ocl->n_live - 1; i >= 0; i--)
+        if (ocl->live[i].m == m) {
+            ocl->live[i].call = 0; /* Calls are numbered from 1. */
+            break;
+        }
+}
+
+void ocl_release_call(struct ocl_backend *ocl)
+{
+    int i;
+
+    for (i = ocl->n_live - 1; i >= 0; i--)
+        if (ocl->live[i].call == ocl->call) {
+            cl_mem m = ocl->live[i].m;
+
+            /* The entry moved into slot i was already examined. */
+            ocl_release(ocl, &m);
+        }
 }

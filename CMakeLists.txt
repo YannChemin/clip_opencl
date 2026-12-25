@@ -2,7 +2,7 @@
 # OpenCL, and the clipcl command.
 # SPDX-License-Identifier: Unlicense
 cmake_minimum_required(VERSION 3.16)
-project(clipcl VERSION 0.1.0 LANGUAGES C)
+project(clipcl VERSION 0.1.1 LANGUAGES C)
 
 include(GNUInstallDirs)
 set(SOVERSION 0)
@@ -15,6 +15,8 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 
 find_package(CURL REQUIRED)
 find_package(OpenCL REQUIRED)
+set(THREADS_PREFER_PTHREAD_FLAG ON)
+find_package(Threads REQUIRED)
 
 # GDAL is a command/test-side dependency only: the library stays
 # decoder-free (TODO §5). Without it the clipcl command and the
@@ -45,7 +47,8 @@ target_include_directories(clipcl
 target_compile_definitions(clipcl PRIVATE _GNU_SOURCE CLIPCL_BUILDING)
 target_compile_options(clipcl PRIVATE -O3 -Wall -Wextra
                        -Wno-unused-parameter -Wno-sign-compare)
-target_link_libraries(clipcl PRIVATE CURL::libcurl OpenCL::OpenCL m)
+target_link_libraries(clipcl PRIVATE CURL::libcurl OpenCL::OpenCL
+                      Threads::Threads m)
 set_target_properties(clipcl PROPERTIES
   VERSION ${PROJECT_VERSION} SOVERSION ${SOVERSION}
   C_VISIBILITY_PRESET hidden)
@@ -105,7 +108,8 @@ function(clipcl_add_test name)
   target_compile_definitions(${name} PRIVATE _GNU_SOURCE)
   target_compile_options(${name} PRIVATE -O2 -Wall -Wextra
                           -Wno-unused-parameter -Wno-sign-compare)
-  target_link_libraries(${name} PRIVATE CURL::libcurl OpenCL::OpenCL m)
+  target_link_libraries(${name} PRIVATE CURL::libcurl OpenCL::OpenCL
+                        Threads::Threads m)
   add_test(NAME ${name} COMMAND ${name})
 endfunction()
 
@@ -183,6 +187,32 @@ if(GDAL_FOUND)
 else()
   message(STATUS "GDAL not found: test_streetclip disabled")
 endif()
+
+# Concurrent calls on one model, and on two models of one context, against
+# the same calls made alone; links libclipcl, synthetic photos (no GDAL).
+# Skips (exit 77) without the weights or a device.
+add_executable(test_threads tests/test_threads.c)
+target_link_libraries(test_threads PRIVATE clipcl Threads::Threads m)
+target_include_directories(test_threads PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+target_compile_options(test_threads PRIVATE -O2 -Wall -Wextra
+                       -Wno-unused-parameter -Wno-sign-compare)
+add_test(NAME test_threads COMMAND test_threads)
+set_tests_properties(test_threads PROPERTIES SKIP_RETURN_CODE 77)
+
+# Injected OpenCL failures: the test defines the OpenCL calls it breaks,
+# and the exported symbols take precedence over the ICD loader's. Skips
+# (exit 77) without the weights or a device.
+add_executable(test_failures tests/test_failures.c)
+target_link_libraries(test_failures PRIVATE clipcl OpenCL::OpenCL
+                      Threads::Threads ${CMAKE_DL_LIBS} m)
+target_include_directories(test_failures PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+target_compile_options(test_failures PRIVATE -O2 -Wall -Wextra
+                       -Wno-unused-parameter -Wno-sign-compare)
+set_target_properties(test_failures PROPERTIES ENABLE_EXPORTS ON)
+add_test(NAME test_failures COMMAND test_failures)
+set_tests_properties(test_failures PROPERTIES SKIP_RETURN_CODE 77)
 
 # P8: the public API — the one test that links libclipcl as a library
 # (the others compile the internals) and exercises the whole public

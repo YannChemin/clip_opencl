@@ -62,7 +62,8 @@ static int load_one(struct clipcl_text *t, struct clipcl_wsrc *w,
                     char *err, size_t errsz)
 {
     const void *ten = clipcl_wsrc_find(w, name);
-    float *h;
+    float *volatile h = NULL;
+    jmp_buf jb, *outer = clipcl_jmp;
     long n;
 
     *out = NULL;
@@ -76,9 +77,17 @@ static int load_one(struct clipcl_text *t, struct clipcl_wsrc *w,
                  n, want);
         return -1;
     }
+    if (setjmp(jb)) {
+        clipcl_jmp = outer;
+        G_free(h);
+        snprintf(err, errsz, "%s", clipcl_errbuf);
+        return -1;
+    }
+    clipcl_jmp = &jb;
     h = clipcl_wsrc_read_f32(w, ten);
     *out = weight ? ocl_upload_weight(t->ocl, h, (size_t)n, name)
                   : ocl_upload(t->ocl, h, (size_t)n * sizeof(float), name);
+    clipcl_jmp = outer;
     G_free(h);
     return 0;
 }
@@ -151,6 +160,7 @@ struct clipcl_text *clipcl_text_load(struct ops *o, const char *weights_path,
         LOADB(fc2b, "mlp.fc2.bias", W, 0);
 #undef LOADB
     }
+    clipcl_wsrc_close(w);
 
     t->x = ocl_alloc(t->ocl, (size_t)CTX * W * sizeof(float), "text tokens");
     t->ln = ocl_alloc(t->ocl, (size_t)CTX * W * sizeof(float),
@@ -161,7 +171,6 @@ struct clipcl_text *clipcl_text_load(struct ops *o, const char *weights_path,
     t->h = ocl_alloc(t->ocl, (size_t)CTX * MLP * sizeof(float),
                      "text mlp intermediate");
     t->embed_dev = ocl_alloc(t->ocl, W * sizeof(float), "text embedding");
-    clipcl_wsrc_close(w);
     return t;
 
 fail:

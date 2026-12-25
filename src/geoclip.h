@@ -48,6 +48,8 @@ struct clipcl_geoclip *clipcl_geoclip_load(struct ops *o, const char *mlp_path,
                                            size_t errsz);
 
 void clipcl_geoclip_free(struct clipcl_geoclip *g);
+/* Drop the buffers grown on demand, after a failed call. */
+void clipcl_geoclip_reset(struct clipcl_geoclip *g);
 
 /* The backend the model runs on; buffers belong to it. */
 struct ocl_backend *clipcl_geoclip_ocl(const struct clipcl_geoclip *g);

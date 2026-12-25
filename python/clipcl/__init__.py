@@ -23,6 +23,11 @@ Example::
         img = read_rgb("Kauai.png")  # HWC uint8, 3 or 4 channels
         for lat, lon, p in geo.geolocate(img, top_k=5):
             print(f"{lat:.5f} {lon:.5f} {p:.4f}")
+
+Threads: a Context and its Models may be used from several threads at once
+(libclipcl 0.1.1 or later). Calls on one Context, whatever the Model, run one
+after the other; separate Contexts run in parallel. Close a Model only
+when no other thread is using it.
 """
 
 from __future__ import annotations
@@ -56,7 +61,10 @@ _ERRLEN = 1024
 
 
 class Error(RuntimeError):
-    """A libclipcl call failed; the message is the library's."""
+    """A libclipcl call failed; the message is the library's.
+
+    When the device or the memory failed, it says to relaunch the analysis:
+    no result was produced, and the same call can be made again."""
 
 
 def version() -> str:
@@ -255,7 +263,7 @@ class Context:
         return lib.clipcl_ctx_profile_reason(self._p).decode()
 
     def close(self) -> None:
-        """Release the device; models loaded on it must be closed first."""
+        """Close the context; the device is released with its last model."""
         if getattr(self, "_p", None):
             lib.clipcl_ctx_destroy(self._p)
             self._p = None

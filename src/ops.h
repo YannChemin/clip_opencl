@@ -42,6 +42,8 @@ struct ops {
 
 void ops_init(struct ops *o, struct ocl_backend *ocl);
 void ops_free(struct ops *o);
+/* Drop the buffers grown on demand, after a failed call. */
+void ops_reset(struct ops *o);
 
 /* Launch and (with CLIPCL_PROFILE_KERNELS=1) time one kernel. */
 void ops_run(struct ocl_backend *ocl, cl_kernel k, int dims, const size_t *g,

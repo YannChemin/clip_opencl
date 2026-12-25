@@ -50,6 +50,14 @@ struct ocl_backend {
     int n_half_bufs, cap_half_bufs;
     cl_kernel half_kernels[16];
     int n_half_kernels;
+    /* Every buffer of ocl_alloc not yet released, with the number of the
+     * public call that made it: a call that fails releases its own. */
+    struct ocl_live {
+        cl_mem m;
+        unsigned long call;
+    } *live;
+    int n_live, cap_live;
+    unsigned long call;
 };
 
 /* Select a device and build the embedded kernels.
@@ -116,5 +124,12 @@ cl_kernel ocl_kernel(struct ocl_backend *ocl, const char *name);
 cl_kernel ocl_kernel_h(struct ocl_backend *ocl, const char *name);
 
 void ocl_release(struct ocl_backend *ocl, cl_mem *m);
+
+/* Release every buffer the current call (ocl->call) allocated and did not
+ * release. No structure that stays in use may still point to one. */
+void ocl_release_call(struct ocl_backend *ocl);
+
+/* Keep a buffer whatever becomes of the call that made it. */
+void ocl_keep(struct ocl_backend *ocl, cl_mem m);
 
 #endif /* CLIPCL_OCL_BACKEND_H */

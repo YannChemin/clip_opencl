@@ -53,6 +53,8 @@ clipcl_rank_model_load(struct ops *o, const char *weights_path,
                        int size, char *err, size_t errsz);
 
 void clipcl_streetclip_free(struct clipcl_streetclip *s);
+/* Drop the buffers grown on demand, after a failed call. */
+void clipcl_streetclip_reset(struct clipcl_streetclip *s);
 
 /* The backend the model runs on; input buffers belong to it. */
 struct ocl_backend *clipcl_streetclip_ocl(const struct clipcl_streetclip *s);

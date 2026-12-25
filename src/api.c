@@ -23,6 +23,8 @@
 #endif
 #include "clipcl.h"
 
+#include <pthread.h>
+#include <setjmp.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -55,6 +57,19 @@ int clipcl_abi_version(void) { return CLIPCL_ABI_VERSION; }
  * Context. */
 
 struct clipcl_ctx {
+    /* Held by every public call that uses the device. The kernel objects
+     * (whose arguments are set call by call), the patch-embed scratch
+     * buffer, the registry of half-precision buffers and the staging
+     * buffer belong to the context and are shared by all of its models,
+     * and each model keeps one set of activation buffers: a lock per
+     * model would not be enough. Recursive, so that a progress or log
+     * callback may call the library. */
+    pthread_mutex_t lock;
+    /* The caller's handle plus one per model, under the lock: the device
+     * is released with the last of them, so that a garbage collector may
+     * destroy the context before its models. */
+    int refs;
+    unsigned long ncalls; /* Numbers the calls, see ocl_release_call. */
     struct ocl_backend ocl;
     struct ops ops;
     int verbose;
@@ -63,6 +78,86 @@ struct clipcl_ctx {
     void *user;
     char reason[128];
 };
+
+static void ctx_lock_init(clipcl_ctx *ctx)
+{
+    pthread_mutexattr_t attr;
+
+    pthread_mutexattr_init(&attr);
+    pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+    pthread_mutex_init(&ctx->lock, &attr);
+    pthread_mutexattr_destroy(&attr);
+}
+
+/* ------------------------------------------------------------------------
+ * Failures. The modules report an OpenCL or memory failure with
+ * G_fatal_error, a longjmp to the innermost guard. Every public call that
+ * can fail so sets one: the failure becomes an error for the caller, never
+ * an abort of its process, and leaves the context and its models ready for
+ * the same call to be made again. */
+
+#define RELAUNCH                                                               \
+    " - no result was produced: relaunch the analysis (if it fails again, "    \
+    "restart the program)"
+
+struct guard {
+    jmp_buf jb;
+    jmp_buf *outer;
+    unsigned long outer_call;
+};
+
+/* Set after guard_begin: if (setjmp(g.jb) == 0) the call, else
+ * guard_fail; then guard_end. ctx may be NULL. */
+static void guard_begin(struct guard *g, clipcl_ctx *ctx)
+{
+    g->outer = clipcl_jmp;
+    clipcl_jmp = &g->jb;
+    if (ctx) {
+        g->outer_call = ctx->ocl.call;
+        ctx->ocl.call = ++ctx->ncalls;
+    }
+}
+
+static void guard_end(struct guard *g, clipcl_ctx *ctx)
+{
+    clipcl_jmp = g->outer;
+    if (ctx)
+        ctx->ocl.call = g->outer_call;
+}
+
+/* Append the advice, cutting a message too long for the buffer. */
+static void add_relaunch(char *err, size_t errsz)
+{
+    size_t n, need = sizeof(RELAUNCH);
+
+    if (!err || errsz < need)
+        return;
+    n = strlen(err);
+    if (n > errsz - need)
+        n = errsz - need;
+    memcpy(err + n, RELAUNCH, need);
+}
+
+/* Failures of the device or of memory, which a relaunch may cure; a
+ * missing or corrupt file is not one. */
+static int is_transient(const char *msg)
+{
+    return strncmp(msg, "OpenCL", 6) == 0 ||
+           strncmp(msg, "out of memory", 13) == 0;
+}
+
+/* The fatal message into err; returns the status. */
+static int guard_report(const char *what, char *err, size_t errsz)
+{
+    snprintf(err, errsz, "clipcl: %s failed: %s", what, clipcl_errbuf);
+    if (!is_transient(clipcl_errbuf))
+        return CLIPCL_ERR_FORMAT;
+    add_relaunch(err, errsz);
+    return strncmp(clipcl_errbuf, "OpenCL: allocating", 18) == 0 ||
+                   strncmp(clipcl_errbuf, "out of memory", 13) == 0
+               ? CLIPCL_ERR_OOM
+               : CLIPCL_ERR_BACKEND;
+}
 
 void clipcl_ctx_options_default(clipcl_ctx_options *o)
 {
@@ -78,14 +173,28 @@ void clipcl_ctx_options_default(clipcl_ctx_options *o)
     o->profile = (clipcl_profile)p;
 }
 
-clipcl_ctx *clipcl_ctx_create(const clipcl_ctx_options *oin, char *err,
-                              size_t errsz)
+static void ctx_unref(clipcl_ctx *ctx)
+{
+    int left;
+
+    pthread_mutex_lock(&ctx->lock);
+    left = --ctx->refs;
+    pthread_mutex_unlock(&ctx->lock);
+    if (left > 0)
+        return;
+    ops_free(&ctx->ops);
+    ocl_free(&ctx->ocl);
+    pthread_mutex_destroy(&ctx->lock);
+    G_free(ctx);
+}
+
+static void ctx_fill(clipcl_ctx *ctx, const clipcl_ctx_options *oin, char *err,
+                     size_t errsz, int *ok)
 {
     clipcl_ctx_options dflt;
     const clipcl_ctx_options *o;
     const char *dev;
     const char *why = NULL;
-    clipcl_ctx *ctx;
     int arch;
 
     if (!oin) {
@@ -95,7 +204,6 @@ clipcl_ctx *clipcl_ctx_create(const clipcl_ctx_options *oin, char *err,
     else
         o = oin;
     dev = o->device && *o->device ? o->device : getenv("CLIPCL_DEVICE");
-    ctx = G_calloc(1, sizeof(*ctx));
     ctx->verbose = o->verbose;
     ctx->progress = o->progress;
     ctx->log = o->log;
@@ -118,10 +226,8 @@ clipcl_ctx *clipcl_ctx_create(const clipcl_ctx_options *oin, char *err,
         arch = -1; /* auto */
     }
     if (ocl_init(&ctx->ocl, dev, arch, o->precision == CLIPCL_PRECISION_FP16,
-                 &why, err, errsz) != 0) {
-        G_free(ctx);
-        return NULL;
-    }
+                 &why, err, errsz) != 0)
+        return;
     snprintf(ctx->reason, sizeof(ctx->reason), "%s", why ? why : "");
     ops_init(&ctx->ops, &ctx->ocl);
 
@@ -136,16 +242,43 @@ clipcl_ctx *clipcl_ctx_create(const clipcl_ctx_options *oin, char *err,
         else if (ctx->verbose >= 1)
             fprintf(stderr, "clipcl: %s\n", msg);
     }
+    *ok = 1;
+}
+
+clipcl_ctx *clipcl_ctx_create(const clipcl_ctx_options *oin, char *err,
+                              size_t errsz)
+{
+    clipcl_ctx *volatile ctx = calloc(1, sizeof(*ctx));
+    volatile int failed = 0;
+    int ok = 0;
+    struct guard g;
+
+    if (!ctx) {
+        snprintf(err, errsz, "clipcl: out of memory");
+        add_relaunch(err, errsz);
+        return NULL;
+    }
+    ctx_lock_init(ctx);
+    ctx->refs = 1;
+    guard_begin(&g, NULL);
+    if (setjmp(g.jb) == 0)
+        ctx_fill(ctx, oin, err, errsz, &ok);
+    else {
+        guard_report("opening the device", err, errsz);
+        failed = 1;
+    }
+    guard_end(&g, NULL);
+    if (failed || !ok) {
+        ctx_unref(ctx);
+        return NULL;
+    }
     return ctx;
 }
 
 void clipcl_ctx_destroy(clipcl_ctx *ctx)
 {
-    if (!ctx)
-        return;
-    ops_free(&ctx->ops);
-    ocl_free(&ctx->ocl);
-    G_free(ctx);
+    if (ctx)
+        ctx_unref(ctx);
 }
 
 const char *clipcl_ctx_device_name(const clipcl_ctx *ctx)
@@ -568,7 +701,8 @@ struct clipcl_model {
     struct clipcl_geoclip *geo;
     char locenc_path[2048];
     cl_mem d_gallery;
-    float *coords; /* host copy of the gallery coordinates (n, 2) */
+    float *new_coords; /* of a gallery being built, freed if that fails */
+    float *coords;     /* host copy of the gallery coordinates (n, 2) */
     int ng;
     int gallery_built;
 };
@@ -589,7 +723,7 @@ static int need_file(const char *dir, const char *rel, char *err, size_t errsz)
     return -1;
 }
 
-clipcl_model *clipcl_model_load(clipcl_ctx *ctx, clipcl_model_kind kind,
+static clipcl_model *model_load(clipcl_ctx *ctx, clipcl_model_kind kind,
                                 const char *dir, char *err, size_t errsz)
 {
     const char *const *files = dir_files(kind);
@@ -664,19 +798,55 @@ clipcl_model *clipcl_model_load(clipcl_ctx *ctx, clipcl_model_kind kind,
     return m;
 }
 
+clipcl_model *clipcl_model_load(clipcl_ctx *ctx, clipcl_model_kind kind,
+                                const char *dir, char *err, size_t errsz)
+{
+    clipcl_model *m;
+    struct guard g;
+
+    if (!ctx)
+        return model_load(ctx, kind, dir, err, errsz); /* Reports it. */
+    pthread_mutex_lock(&ctx->lock);
+    guard_begin(&g, ctx);
+    if (setjmp(g.jb) == 0)
+        m = model_load(ctx, kind, dir, err, errsz);
+    else {
+        guard_report("loading the model", err, errsz);
+        m = NULL;
+    }
+    if (m)
+        ctx->refs++;
+    else {
+        /* A partly loaded model holds up to 2 GB of the device. */
+        ops_reset(&ctx->ops);
+        ocl_release_call(&ctx->ocl);
+        if (errsz && is_transient(err))
+            add_relaunch(err, errsz);
+    }
+    guard_end(&g, ctx);
+    pthread_mutex_unlock(&ctx->lock);
+    return m;
+}
+
 void clipcl_model_free(clipcl_model *m)
 {
+    clipcl_ctx *ctx;
+
     if (!m)
         return;
+    ctx = m->ctx;
+    pthread_mutex_lock(&ctx->lock);
     if (m->rank)
         clipcl_streetclip_free(m->rank);
     if (m->geo)
         clipcl_geoclip_free(m->geo);
     if (m->vision)
         clipcl_vision_free(m->vision);
-    ocl_release(&m->ctx->ocl, &m->d_gallery);
+    ocl_release(&ctx->ocl, &m->d_gallery);
     G_free(m->coords);
     G_free(m);
+    pthread_mutex_unlock(&ctx->lock);
+    ctx_unref(ctx);
 }
 
 /* ------------------------------------------------------------------------
@@ -762,16 +932,26 @@ static int model_image_embed(clipcl_model *m, const unsigned char *rgb,
     return CLIPCL_OK;
 }
 
-int clipcl_image_embed(clipcl_model *model, const unsigned char *rgb, int width,
-                       int height, int channels, int stride, float *out,
-                       char *err, size_t errsz)
+/* After a failed call: what grows on demand is dropped, then whatever else
+ * the call allocated, so that the same call can be made again. */
+static void model_recover(clipcl_model *m)
+{
+    ops_reset(&m->ctx->ops);
+    if (m->rank)
+        clipcl_streetclip_reset(m->rank);
+    if (m->geo)
+        clipcl_geoclip_reset(m->geo);
+    G_free(m->new_coords);
+    m->new_coords = NULL;
+    ocl_release_call(&m->ctx->ocl);
+}
+
+static int api_image_embed(clipcl_model *model, const unsigned char *rgb,
+                           int width, int height, int channels, int stride,
+                           float *out, char *err, size_t errsz)
 {
     int rc;
 
-    if (!model) {
-        snprintf(err, errsz, "clipcl: null model");
-        return CLIPCL_ERR_ARG;
-    }
     if (!out) {
         snprintf(err, errsz, "clipcl: null output buffer");
         return CLIPCL_ERR_ARG;
@@ -783,16 +963,40 @@ int clipcl_image_embed(clipcl_model *model, const unsigned char *rgb, int width,
                              err, errsz);
 }
 
-int clipcl_text_embed(clipcl_model *model, const char *const *texts, int n,
-                      float *out, char *err, size_t errsz)
+int clipcl_image_embed(clipcl_model *model, const unsigned char *rgb, int width,
+                       int height, int channels, int stride, float *out,
+                       char *err, size_t errsz)
 {
-    int ids[CLIPCL_TEXT_CONTEXT];
-    int i;
+    struct guard g;
+    int rc;
 
     if (!model) {
         snprintf(err, errsz, "clipcl: null model");
         return CLIPCL_ERR_ARG;
     }
+    pthread_mutex_lock(&model->ctx->lock);
+    guard_begin(&g, model->ctx);
+    if (setjmp(g.jb) == 0) {
+        rc = api_image_embed(model, rgb, width, height, channels, stride, out,
+                             err, errsz);
+        if (rc == CLIPCL_ERR_BACKEND || rc == CLIPCL_ERR_OOM)
+            add_relaunch(err, errsz);
+    }
+    else
+        rc = guard_report("the image embedding", err, errsz);
+    if (rc != CLIPCL_OK)
+        model_recover(model);
+    guard_end(&g, model->ctx);
+    pthread_mutex_unlock(&model->ctx->lock);
+    return rc;
+}
+
+static int api_text_embed(clipcl_model *model, const char *const *texts, int n,
+                          float *out, char *err, size_t errsz)
+{
+    int ids[CLIPCL_TEXT_CONTEXT];
+    int i;
+
     if (model->kind == CLIPCL_GEOCLIP) {
         snprintf(err, errsz,
                  "clipcl: text embeddings need a CLIP or "
@@ -819,19 +1023,41 @@ int clipcl_text_embed(clipcl_model *model, const char *const *texts, int n,
     return CLIPCL_OK;
 }
 
-int clipcl_rank(clipcl_model *model, const unsigned char *rgb, int width,
-                int height, int channels, int stride, const char *const *labels,
-                int n, int *out_order, float *out_probs, char *err,
-                size_t errsz)
+int clipcl_text_embed(clipcl_model *model, const char *const *texts, int n,
+                      float *out, char *err, size_t errsz)
 {
-    float *embed, *temb, *lab_probs;
-    int ids[CLIPCL_TEXT_CONTEXT];
-    int rc, i;
+    struct guard g;
+    int rc;
 
     if (!model) {
         snprintf(err, errsz, "clipcl: null model");
         return CLIPCL_ERR_ARG;
     }
+    pthread_mutex_lock(&model->ctx->lock);
+    guard_begin(&g, model->ctx);
+    if (setjmp(g.jb) == 0) {
+        rc = api_text_embed(model, texts, n, out, err, errsz);
+        if (rc == CLIPCL_ERR_BACKEND || rc == CLIPCL_ERR_OOM)
+            add_relaunch(err, errsz);
+    }
+    else
+        rc = guard_report("the text embedding", err, errsz);
+    if (rc != CLIPCL_OK)
+        model_recover(model);
+    guard_end(&g, model->ctx);
+    pthread_mutex_unlock(&model->ctx->lock);
+    return rc;
+}
+
+static int api_rank(clipcl_model *model, const unsigned char *rgb, int width,
+                    int height, int channels, int stride,
+                    const char *const *labels, int n, int *out_order,
+                    float *out_probs, char *err, size_t errsz)
+{
+    float *embed, *temb, *lab_probs;
+    int ids[CLIPCL_TEXT_CONTEXT];
+    int rc, i;
+
     if (model->kind == CLIPCL_GEOCLIP) {
         snprintf(err, errsz,
                  "clipcl: ranking needs a CLIP or StreetCLIP "
@@ -909,6 +1135,35 @@ int clipcl_rank(clipcl_model *model, const unsigned char *rgb, int width,
     return rc;
 }
 
+int clipcl_rank(clipcl_model *model, const unsigned char *rgb, int width,
+                int height, int channels, int stride, const char *const *labels,
+                int n, int *out_order, float *out_probs, char *err,
+                size_t errsz)
+{
+    struct guard g;
+    int rc;
+
+    if (!model) {
+        snprintf(err, errsz, "clipcl: null model");
+        return CLIPCL_ERR_ARG;
+    }
+    pthread_mutex_lock(&model->ctx->lock);
+    guard_begin(&g, model->ctx);
+    if (setjmp(g.jb) == 0) {
+        rc = api_rank(model, rgb, width, height, channels, stride, labels, n,
+                      out_order, out_probs, err, errsz);
+        if (rc == CLIPCL_ERR_BACKEND || rc == CLIPCL_ERR_OOM)
+            add_relaunch(err, errsz);
+    }
+    else
+        rc = guard_report("the ranking", err, errsz);
+    if (rc != CLIPCL_OK)
+        model_recover(model);
+    guard_end(&g, model->ctx);
+    pthread_mutex_unlock(&model->ctx->lock);
+    return rc;
+}
+
 /* ------------------------------------------------------------------------
  * GeoCLIP: the gallery and the geolocation. */
 
@@ -983,26 +1238,26 @@ static int gallery_ensure(clipcl_model *m, const char *csv, char *err,
         snprintf(err, errsz, "clipcl: out of memory");
         return CLIPCL_ERR_OOM;
     }
+    m->new_coords = coords;
     ctx_progress(ctx, 0.1, "reading gallery CSV");
     n = load_csv(csv_path, coords, CLIPCL_GALLERY_MAX, err, errsz);
-    if (n < 0) {
-        G_free(coords);
+    if (n < 0)
         return CLIPCL_ERR_IO;
-    }
     ctx_progress(ctx, 0.3, "encoding gallery on the device");
     /* A gallery already built is released only once the new one is in
      * hand: a failed build keeps the old gallery usable. */
     {
         cl_mem d = clipcl_geoclip_gallery(m->geo, coords, n, cache, err, errsz);
 
-        if (!d) {
-            G_free(coords);
+        if (!d)
             return CLIPCL_ERR_BACKEND;
-        }
+        /* The gallery outlives this call, even if geolocate fails later. */
+        ocl_keep(&ctx->ocl, d);
         ocl_release(&ctx->ocl, &m->d_gallery);
         G_free(m->coords);
         m->d_gallery = d;
         m->coords = coords;
+        m->new_coords = NULL;
         m->ng = n;
         m->gallery_built = 1;
     }
@@ -1011,13 +1266,9 @@ static int gallery_ensure(clipcl_model *m, const char *csv, char *err,
     return CLIPCL_OK;
 }
 
-int clipcl_gallery_build(clipcl_model *model, const char *csv, char *err,
-                         size_t errsz)
+static int api_gallery_build(clipcl_model *model, const char *csv, char *err,
+                             size_t errsz)
 {
-    if (!model) {
-        snprintf(err, errsz, "clipcl: null model");
-        return CLIPCL_ERR_ARG;
-    }
     if (model->kind != CLIPCL_GEOCLIP) {
         snprintf(err, errsz, "clipcl: the gallery is a GeoCLIP thing");
         return CLIPCL_ERR_UNSUPPORTED;
@@ -1029,19 +1280,42 @@ int clipcl_gallery_build(clipcl_model *model, const char *csv, char *err,
     return gallery_ensure(model, csv, err, errsz);
 }
 
-int clipcl_geolocate(clipcl_model *model, const unsigned char *rgb, int width,
-                     int height, int channels, int stride, int top_k,
-                     clipcl_geo_pred *out, char *err, size_t errsz)
+int clipcl_gallery_build(clipcl_model *model, const char *csv, char *err,
+                         size_t errsz)
+{
+    struct guard g;
+    int rc;
+
+    if (!model) {
+        snprintf(err, errsz, "clipcl: null model");
+        return CLIPCL_ERR_ARG;
+    }
+    pthread_mutex_lock(&model->ctx->lock);
+    guard_begin(&g, model->ctx);
+    if (setjmp(g.jb) == 0) {
+        rc = api_gallery_build(model, csv, err, errsz);
+        if (rc == CLIPCL_ERR_BACKEND || rc == CLIPCL_ERR_OOM)
+            add_relaunch(err, errsz);
+    }
+    else
+        rc = guard_report("the gallery build", err, errsz);
+    if (rc != CLIPCL_OK)
+        model_recover(model);
+    guard_end(&g, model->ctx);
+    pthread_mutex_unlock(&model->ctx->lock);
+    return rc;
+}
+
+static int api_geolocate(clipcl_model *model, const unsigned char *rgb,
+                         int width, int height, int channels, int stride,
+                         int top_k, clipcl_geo_pred *out, char *err,
+                         size_t errsz)
 {
     float embed[CLIPCL_TEXT_WIDTH], feat[CLIPCL_GEO_DIM];
     int *idxs;
     float *probs;
     int rc, i;
 
-    if (!model) {
-        snprintf(err, errsz, "clipcl: null model");
-        return CLIPCL_ERR_ARG;
-    }
     if (model->kind != CLIPCL_GEOCLIP) {
         snprintf(err, errsz, "clipcl: geolocate needs a GeoCLIP model");
         return CLIPCL_ERR_UNSUPPORTED;
@@ -1117,4 +1391,32 @@ int clipcl_geolocate(clipcl_model *model, const unsigned char *rgb, int width,
     G_free(idxs);
     G_free(probs);
     return CLIPCL_OK;
+}
+
+int clipcl_geolocate(clipcl_model *model, const unsigned char *rgb, int width,
+                     int height, int channels, int stride, int top_k,
+                     clipcl_geo_pred *out, char *err, size_t errsz)
+{
+    struct guard g;
+    int rc;
+
+    if (!model) {
+        snprintf(err, errsz, "clipcl: null model");
+        return CLIPCL_ERR_ARG;
+    }
+    pthread_mutex_lock(&model->ctx->lock);
+    guard_begin(&g, model->ctx);
+    if (setjmp(g.jb) == 0) {
+        rc = api_geolocate(model, rgb, width, height, channels, stride, top_k,
+                           out, err, errsz);
+        if (rc == CLIPCL_ERR_BACKEND || rc == CLIPCL_ERR_OOM)
+            add_relaunch(err, errsz);
+    }
+    else
+        rc = guard_report("the geolocation", err, errsz);
+    if (rc != CLIPCL_OK)
+        model_recover(model);
+    guard_end(&g, model->ctx);
+    pthread_mutex_unlock(&model->ctx->lock);
+    return rc;
 }

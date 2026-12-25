@@ -1,3 +1,23 @@
+clipcl (0.1.1) unstable; urgency=medium
+
+  * Fix wrong results, without any error, when a model, or two models of
+    one context, were called from several threads at once. The kernel
+    objects and the scratch buffers belong to the context: each context
+    now holds a lock, and calls on it run one after the other. Separate
+    contexts still run in parallel. The rules are in clipcl.h,
+    libclipcl(3) and the Python module.
+  * The per-kernel timing table, shared by all contexts, has its own lock.
+  * A context may now be destroyed before its models, as Python's garbage
+    collector can do at exit; 0.1.0 then read freed memory.
+  * A failure of the device or of memory no longer aborts the process: the
+    call returns an error that names it and says to relaunch the analysis.
+    What the failed call allocated is released, and the context and its
+    models can be used again.
+  * New tests of concurrent calls, in C (test_threads) and in Python, and
+    of injected OpenCL failures (test_failures).
+
+ -- Yann Chemin <dr.yann.chemin@gmail.com>  Fri, 25 Dec 2026 10:33:00 +0100
+
 clipcl (0.1.0) unstable; urgency=medium
 
   * Initial release: CLIP ViT-L/14, GeoCLIP and StreetCLIP image

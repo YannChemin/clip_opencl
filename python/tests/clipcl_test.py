@@ -19,6 +19,7 @@ Environment:
 from __future__ import annotations
 
 import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -183,6 +184,28 @@ def test_clip_image_and_rank():
         assert [PROMPTS[i] for i in want] == [l for l, _ in got]
         for j, (_, p) in enumerate(got):
             assert abs(p - gprobs[want[j]]) <= 1e-4, f"prob {j}"
+
+
+def test_concurrent_calls_match_sequential():
+    """Threads sharing one model get the answers of calls made alone:
+    ctypes releases the GIL, so the library itself must serialise them."""
+    if not _weights("clip"):
+        pytest.skip("clip weights missing")
+    rng = np.random.default_rng(0)
+    y, x = np.mgrid[:256, :256]
+    photos = [
+        np.dstack([128 + y // 2, y * 0 + 20, y * 0 + 20]).astype(np.uint8),
+        np.dstack([((x // 32 + y // 32) % 2) * 255] * 3).astype(np.uint8),
+        rng.integers(0, 256, (256, 256, 3), np.uint8),
+    ]
+    labels = ["a red wall", "a chessboard", "noise"]
+    with clipcl.Context() as ctx, clipcl.Model(ctx, "clip") as m:
+        alone = [dict(m.rank(img, labels)) for img in photos]
+        assert [max(r, key=r.get) for r in alone] == labels
+        with ThreadPoolExecutor(len(photos)) as pool:
+            for _ in range(4):
+                for got, ref in zip(pool.map(lambda i: m.rank(i, labels), photos), alone):
+                    assert dict(got) == pytest.approx(ref, abs=1e-4)
 
 
 # --------------------------------------------------------------------------

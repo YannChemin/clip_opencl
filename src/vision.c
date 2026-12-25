@@ -67,7 +67,8 @@ static int load_one(struct clipcl_vision *v, struct clipcl_wsrc *w,
                     char *err, size_t errsz)
 {
     const void *t = clipcl_wsrc_find(w, name);
-    float *h;
+    float *volatile h = NULL;
+    jmp_buf jb, *outer = clipcl_jmp;
     long n;
 
     *out = NULL;
@@ -81,9 +82,17 @@ static int load_one(struct clipcl_vision *v, struct clipcl_wsrc *w,
                  name, n, want);
         return -1;
     }
+    if (setjmp(jb)) {
+        clipcl_jmp = outer;
+        G_free(h);
+        snprintf(err, errsz, "%s", clipcl_errbuf);
+        return -1;
+    }
+    clipcl_jmp = &jb;
     h = clipcl_wsrc_read_f32(w, t);
     *out = weight ? ocl_upload_weight(v->ocl, h, (size_t)n, name)
                   : ocl_upload(v->ocl, h, (size_t)n * sizeof(float), name);
+    clipcl_jmp = outer;
     G_free(h);
     return 0;
 }
@@ -174,6 +183,7 @@ struct clipcl_vision *clipcl_vision_load(struct ops *o,
         LOADB(fc2b, "mlp.fc2.bias", W, 0);
 #undef LOADB
     }
+    clipcl_wsrc_close(w);
 
     v->patch = ocl_alloc(v->ocl, (size_t)W * v->L * sizeof(float),
                          "vision patch-embed out");
@@ -189,7 +199,6 @@ struct clipcl_vision *clipcl_vision_load(struct ops *o,
                      "vision mlp intermediate");
     v->embed_dev = ocl_alloc(v->ocl, CLIPCL_VISION_PROJ * sizeof(float),
                              "vision embedding");
-    clipcl_wsrc_close(w);
     return v;
 
 fail:

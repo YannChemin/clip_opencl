@@ -1,5 +1,5 @@
 .\" SPDX-License-Identifier: Unlicense
-.TH LIBCLIPCL 3 "December 2026" "clipcl 0.1.0" "Library Functions"
+.TH LIBCLIPCL 3 "December 2026" "clipcl 0.1.1" "Library Functions"
 .SH NAME
 libclipcl \- CLIP ViT-L/14, GeoCLIP and StreetCLIP on OpenCL devices
 .SH SYNOPSIS
@@ -63,8 +63,28 @@ bytes for the message and return NULL or a negative
 .BR CLIPCL_ERR_OOM ,
 .BR CLIPCL_ERR_BACKEND ,
 .BR CLIPCL_ERR_UNSUPPORTED );
-the library never exits the process and keeps no global state, so several
-threads may each run their own context.
+the library keeps no global state but the per-kernel timing table.
+.PP
+When the device or the memory fails during a call, the call returns
+.B CLIPCL_ERR_BACKEND
+or
+.B CLIPCL_ERR_OOM
+(NULL for a create or a load), its output is undefined, and
+.I err
+names the failure and says to relaunch the analysis. The library never
+retries silently, and does not abort the process as 0.1.0 did. The context
+and its models stay usable, so the same call can be made again; if it keeps
+failing, restart the program.
+.PP
+A context and its models may be used from several threads at once. Each
+context holds a lock, so calls on one context, whatever the model, run one
+after the other; contexts are independent, and threads that each have their
+own run in parallel. The callbacks run with the lock held: they may call the
+library from the same thread, but must not wait for another thread that uses
+the context. No call may be running or waiting on a model when it is freed.
+A context may be destroyed before its models: the device is released with the
+last of them. Version 0.1.0 had no lock: concurrent
+calls on one context returned wrong results without an error.
 .PP
 .BR clipcl_models_fetch ()
 downloads the files of a kind that are missing under the models root

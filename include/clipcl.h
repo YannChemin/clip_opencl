@@ -24,8 +24,19 @@
  * output was requested. The library is decoder-free (callers decode
  * images with GDAL, stb, ...) and never touches the network inside
  * clipcl_model_load(): weights are fetched up front with
- * clipcl_models_fetch() or `clipcl fetch`. No global state: everything
- * hangs off the context and the model.
+ * clipcl_models_fetch() or `clipcl fetch`. No global state (but the
+ * per-kernel timing table): everything hangs off the context and the
+ * model.
+ *
+ * Threads (since 0.1.1; 0.1.0 silently returned wrong results): a
+ * context and its models may be used from several threads at once. Each
+ * context holds a lock, so calls on one context, whatever the model, run
+ * one after the other; contexts are independent and may run in parallel.
+ * Progress and log callbacks run with the lock held: they may call the
+ * library from the same thread, but must not wait for another thread
+ * that uses the context. No call may be running or waiting on a model
+ * when it is freed. A context may be destroyed before its models: the
+ * device is released with the last of them.
  */
 #ifndef CLIPCL_H
 #define CLIPCL_H
@@ -45,8 +56,8 @@ extern "C" {
 
 #define CLIPCL_VERSION_MAJOR 0
 #define CLIPCL_VERSION_MINOR 1
-#define CLIPCL_VERSION_PATCH 0
-#define CLIPCL_VERSION "0.1.0"
+#define CLIPCL_VERSION_PATCH 1
+#define CLIPCL_VERSION "0.1.1"
 /* Binary interface version: equal to the library SOVERSION, bumped with
  * it on any incompatible change. Bindings (the Python module) compare it
  * with clipcl_abi_version() at load time. */
@@ -54,6 +65,14 @@ extern "C" {
 
 const char *clipcl_version(void);
 int clipcl_abi_version(void);
+
+/* Failures (since 0.1.1; 0.1.0 aborted the process): when the device or the
+ * memory fails during a call, the call returns CLIPCL_ERR_BACKEND or
+ * CLIPCL_ERR_OOM (NULL for a create or load), the content of its output is
+ * undefined, and err names the failure and says to relaunch the analysis.
+ * There is no silent retry. The context and its models stay usable: the
+ * same call can be made again. If it keeps failing the device is probably
+ * lost, and needs a new context: restart the program. */
 
 /* ------------------------------------------------------------------------
  * Device context. */

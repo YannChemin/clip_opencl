@@ -140,7 +140,8 @@ static int load_one(struct clipcl_geoclip *g, struct pth_file *pf,
                     char *err, size_t errsz)
 {
     const struct pth_tensor *t = pth_find(pf, name);
-    float *h;
+    float *volatile h = NULL;
+    jmp_buf jb, *outer = clipcl_jmp;
 
     *out = NULL;
     if (!t) {
@@ -152,9 +153,17 @@ static int load_one(struct clipcl_geoclip *g, struct pth_file *pf,
                  name, pth_numel(t), want);
         return -1;
     }
+    if (setjmp(jb)) {
+        clipcl_jmp = outer;
+        G_free(h);
+        snprintf(err, errsz, "%s", clipcl_errbuf);
+        return -1;
+    }
+    clipcl_jmp = &jb;
     h = pth_read_f32(pf, t);
     *out = weight ? ocl_upload_weight(g->ocl, h, (size_t)want, name)
                   : ocl_upload(g->ocl, h, (size_t)want * sizeof(float), name);
+    clipcl_jmp = outer;
     G_free(h);
     return 0;
 }
@@ -273,13 +282,20 @@ void clipcl_geoclip_free(struct clipcl_geoclip *g)
         ocl_release(g->ocl, &c->hw);
         ocl_release(g->ocl, &c->hb);
     }
+    clipcl_geoclip_reset(g);
+    G_free(g);
+}
+
+void clipcl_geoclip_reset(struct clipcl_geoclip *g)
+{
     ocl_release(g->ocl, &g->ee);
     ocl_release(g->ocl, &g->rff);
     ocl_release(g->ocl, &g->lin_a);
     ocl_release(g->ocl, &g->lin_b);
     ocl_release(g->ocl, &g->img_buf);
     ocl_release(g->ocl, &g->logits);
-    G_free(g);
+    g->scratch_cap = 0;
+    g->logits_cap = 0;
 }
 
 struct ocl_backend *clipcl_geoclip_ocl(const struct clipcl_geoclip *g)

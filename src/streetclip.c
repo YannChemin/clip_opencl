@@ -126,10 +126,16 @@ void clipcl_streetclip_free(struct clipcl_streetclip *s)
     clipcl_vision_free(s->vision);
     clipcl_text_free(s->text);
     clipcl_bpe_free(s->bpe);
+    clipcl_streetclip_reset(s);
+    G_free(s);
+}
+
+void clipcl_streetclip_reset(struct clipcl_streetclip *s)
+{
     ocl_release(s->ocl, &s->d_img);
     ocl_release(s->ocl, &s->d_txt);
     ocl_release(s->ocl, &s->d_logits);
-    G_free(s);
+    s->txt_cap = 0;
 }
 
 struct ocl_backend *clipcl_streetclip_ocl(const struct clipcl_streetclip *s)

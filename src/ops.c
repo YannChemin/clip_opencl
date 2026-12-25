@@ -8,6 +8,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -24,6 +25,8 @@ static struct {
     double bytes, flops;
 } prof[64];
 static int nprof;
+/* The table is shared by all contexts, which may run in parallel. */
+static pthread_mutex_t prof_lock = PTHREAD_MUTEX_INITIALIZER;
 
 void ops_run(struct ocl_backend *ocl, cl_kernel k, int dims, const size_t *g,
              const size_t *l, const char *what, double bytes, double flops)
@@ -44,6 +47,7 @@ void ops_run(struct ocl_backend *ocl, cl_kernel k, int dims, const size_t *g,
     ocl_check(clFinish(ocl->queue), "clFinish");
     clock_gettime(CLOCK_MONOTONIC, &t1);
     ns = (t1.tv_sec - t0.tv_sec) * 1000000000LL + (t1.tv_nsec - t0.tv_nsec);
+    pthread_mutex_lock(&prof_lock);
     for (i = 0; i < nprof && strcmp(prof[i].what, what) != 0; i++)
         ;
     if (i == nprof && nprof < 64)
@@ -54,6 +58,7 @@ void ops_run(struct ocl_backend *ocl, cl_kernel k, int dims, const size_t *g,
         prof[i].bytes += bytes;
         prof[i].flops += flops;
     }
+    pthread_mutex_unlock(&prof_lock);
 }
 
 void ops_report(void)
@@ -62,6 +67,7 @@ void ops_report(void)
     double ms = 0, bytes = 0, flops = 0;
     long calls = 0;
 
+    pthread_mutex_lock(&prof_lock);
     for (i = 0; i < nprof; i++) {
         fprintf(stderr,
                 "%-16s %9.1f ms %8ld calls %10.1f MiB %8.1f GB/s %9.1f "
@@ -80,6 +86,7 @@ void ops_report(void)
                 "GFLOP/s\n",
                 "TOTAL", ms, calls, bytes / (1 << 20), bytes / (ms * 1e6),
                 flops / (ms * 1e6));
+    pthread_mutex_unlock(&prof_lock);
 }
 
 static void run1d(struct ops *o, cl_kernel k, size_t n, const char *what,
@@ -148,6 +155,12 @@ void ops_free(struct ops *o)
             clReleaseKernel(*ks[i]);
     ocl_release(o->ocl, &o->scratch);
     memset(o, 0, sizeof(*o));
+}
+
+void ops_reset(struct ops *o)
+{
+    ocl_release(o->ocl, &o->scratch);
+    o->scratch_bytes = 0;
 }
 
 struct opnd ops_mat(cl_mem buf, long off, int ld)
